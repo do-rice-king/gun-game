@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>运输船 · 团队竞技</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0b1016; color: #fff;
+      font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+      user-select: none; -webkit-user-select: none;
+    }
+    #game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+    .hidden { display: none !important; }
+    .b { color: #6fb2ff; }
+    .r { color: #ff7a6b; }
+
+    /* ---------- HUD ---------- */
+    #hud { position: fixed; inset: 0; pointer-events: none; }
+
+    #scorebar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; gap: 2px; }
+    #scorebar .team {
+      min-width: 118px; padding: 6px 16px; display: flex; align-items: center; gap: 12px;
+      background: rgba(10, 18, 28, .72); font-weight: 700;
+    }
+    #scorebar .team .tname { font-size: 14px; opacity: .85; }
+    #scorebar .team .num { font-size: 30px; line-height: 1; min-width: 34px; text-align: center; }
+    #scorebar .blue { justify-content: flex-end; border-bottom: 3px solid #4d9bff; border-radius: 6px 0 0 6px; }
+    #scorebar .blue .num { color: #6fb2ff; }
+    #scorebar .red { border-bottom: 3px solid #ff5a48; border-radius: 0 6px 6px 0; }
+    #scorebar .red .num { color: #ff7a6b; }
+    #scorebar .mid { padding: 4px 18px; text-align: center; background: rgba(10, 18, 28, .72); border-bottom: 3px solid rgba(255, 255, 255, .3); }
+    #matchTarget { font-size: 12px; opacity: .7; }
+    #matchTimer { font-size: 22px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+
+    #radar { position: absolute; left: 20px; top: 16px; width: 170px; height: 170px; }
+
+    #killfeed { position: absolute; right: 20px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .feed { font-size: 14px; padding: 4px 10px; background: rgba(10, 18, 28, .68); border-radius: 3px; white-space: nowrap; }
+    .feed em { font-style: normal; margin: 0 8px; opacity: .8; font-size: 12px; }
+
+    #crosshair { position: absolute; left: 50%; top: 50%; --gap: 6px; transition: opacity .08s; }
+    #crosshair i { position: absolute; background: #3dff7a; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
+    #crosshair .t { width: 2px; height: 9px; left: -1px; top: calc(-9px - var(--gap)); }
+    #crosshair .b { width: 2px; height: 9px; left: -1px; top: var(--gap); }
+    #crosshair .l { width: 9px; height: 2px; top: -1px; left: calc(-9px - var(--gap)); }
+    #crosshair .r { width: 9px; height: 2px; top: -1px; left: var(--gap); }
+    #crosshair .dot { width: 2px; height: 2px; left: -1px; top: -1px; }
+
+    #hitmarker { position: absolute; left: 50%; top: 50%; opacity: 0; }
+    #hitmarker i { position: absolute; width: 2px; height: 10px; left: -1px; top: -5px; background: #fff; box-shadow: 0 0 2px #000; }
+    #hitmarker i:nth-child(1) { transform: rotate(45deg) translateY(-14px); }
+    #hitmarker i:nth-child(2) { transform: rotate(135deg) translateY(-14px); }
+    #hitmarker i:nth-child(3) { transform: rotate(225deg) translateY(-14px); }
+    #hitmarker i:nth-child(4) { transform: rotate(315deg) translateY(-14px); }
+    #hitmarker.head i { background: #ffd166; }
+    #hitmarker.kill i { background: #ff4d3d; height: 14px; top: -7px; }
+    #hitmarker.show { animation: hm .22s ease-out; }
+    #hitmarker.kill.show { animation: hmk .45s ease-out; }
+    @keyframes hm { 0% { opacity: 1; transform: scale(1.5); } 100% { opacity: 0; transform: scale(1); } }
+    @keyframes hmk { 0% { opacity: 1; transform: scale(2.1); } 60% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0; transform: scale(1); } }
+
+    #scope {
+      position: absolute; inset: 0; opacity: 0; transition: opacity .05s;
+      background: radial-gradient(circle at center, transparent 0, transparent 33vh, rgba(0, 0, 0, .92) 33.4vh, #000 34.5vh);
+    }
+    #scope::before, #scope::after { content: ''; position: absolute; background: rgba(0, 0, 0, .9); }
+    #scope::before { left: 0; right: 0; top: 50%; height: 1px; }
+    #scope::after { top: 0; bottom: 0; left: 50%; width: 1px; }
+
+    #dmgVignette {
+      position: absolute; inset: 0; opacity: 0;
+      background: radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 52%, rgba(210, 10, 10, .58) 100%);
+    }
+    #dmgDir { position: absolute; left: 50%; top: 50%; }
+    .dir {
+      position: absolute; width: 260px; height: 260px; left: -130px; top: -130px; border-radius: 50%;
+      border: 10px solid transparent; border-top-color: rgba(255, 70, 50, .95); opacity: 0;
+      filter: drop-shadow(0 0 6px rgba(255, 0, 0, .6));
+    }
+
+    #floaters { position: absolute; left: 0; top: 0; }
+    .floater {
+      position: absolute; left: 0; top: 0; margin-left: -14px; opacity: 0; will-change: transform;
+      font-size: 20px; font-weight: 800; color: #fff; text-shadow: 0 0 3px #000, 0 1px 0 #000;
+    }
+    .floater.head { color: #ffd166; font-size: 26px; }
+
+    #killPopup {
+      position: absolute; left: 50%; top: 62%; transform: translateX(-50%); opacity: 0; white-space: nowrap;
+      padding: 6px 18px; font-size: 18px; font-weight: 700;
+      background: rgba(10, 18, 28, .72); border-left: 4px solid #ff4d3d;
+    }
+    #killPopup.head { border-left-color: #ffd166; color: #ffd166; }
+    #killPopup.show { animation: pop 1.6s ease-out forwards; }
+    @keyframes pop {
+      0% { opacity: 0; transform: translateX(-50%) scale(1.4); }
+      8% { opacity: 1; transform: translateX(-50%) scale(1); }
+      80% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    #healthBox {
+      position: absolute; left: 24px; bottom: 22px; width: 250px; padding: 10px 14px;
+      background: rgba(10, 18, 28, .68); border-left: 4px solid #4d9bff; border-radius: 4px;
+    }
+    #healthBox .label { font-size: 12px; opacity: .7; letter-spacing: 2px; }
+    #healthNum { font-size: 40px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    #healthBox .bar { height: 6px; margin-top: 6px; background: rgba(255, 255, 255, .15); border-radius: 3px; overflow: hidden; }
+    #healthBar { height: 100%; width: 100%; background: linear-gradient(90deg, #4d9bff, #7cc4ff); transition: width .15s; }
+    #healthBox.low { border-left-color: #ff4d3d; }
+    #healthBox.low #healthNum { color: #ff6b5c; }
+    #healthBox.low #healthBar { background: #ff4d3d; }
+
+    #weaponBox {
+      position: absolute; right: 24px; bottom: 22px; min-width: 270px; padding: 10px 14px; text-align: right;
+      background: rgba(10, 18, 28, .68); border-right: 4px solid #ffd166; border-radius: 4px;
+    }
+    #weaponName { font-size: 14px; opacity: .85; letter-spacing: 1px; }
+    #ammoMag { font-size: 44px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    #ammoMag.empty { color: #ff6b5c; }
+    #ammoReserve { margin-left: 6px; font-size: 20px; opacity: .75; }
+    #bags { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+    .bag {
+      padding: 3px 8px; font-size: 12px; opacity: .6;
+      background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .18); border-radius: 3px;
+    }
+    .bag b { margin-right: 4px; color: #ffd166; }
+    .bag.active { opacity: 1; background: rgba(255, 209, 102, .2); border-color: #ffd166; }
+
+    #respawn {
+      position: absolute; left: 50%; top: 38%; transform: translateX(-50%); white-space: nowrap;
+      padding: 10px 24px; font-size: 22px; font-weight: 700;
+      background: rgba(10, 18, 28, .72); border-radius: 4px;
+    }
+    #banner {
+      position: absolute; left: 50%; top: 24%; transform: translateX(-50%); opacity: 0; white-space: nowrap;
+      font-size: 34px; font-weight: 800; letter-spacing: 6px; text-shadow: 0 2px 10px rgba(0, 0, 0, .6);
+    }
+    #banner.show { animation: banner 1.6s ease-out forwards; }
+    @keyframes banner {
+      0% { opacity: 0; transform: translateX(-50%) scale(1.3); }
+      12% { opacity: 1; transform: translateX(-50%) scale(1); }
+      75% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    /* ---------- 覆盖层 ---------- */
+    .overlay {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(6, 12, 20, .5); backdrop-filter: blur(3px);
+    }
+    .panel {
+      width: min(780px, 94vw); max-height: 94vh; overflow: auto; padding: 28px 34px;
+      background: rgba(12, 20, 30, .9); border: 1px solid rgba(255, 255, 255, .12); border-radius: 10px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
+    }
+    h1 { font-size: 38px; letter-spacing: 4px; }
+    h1 small { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; letter-spacing: 2px; opacity: .65; }
+    .section { margin-top: 20px; }
+    .section h3 { margin-bottom: 10px; font-size: 13px; font-weight: 500; letter-spacing: 2px; opacity: .7; }
+    .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .chip {
+      padding: 8px 16px; font: inherit; font-size: 15px; color: #fff; cursor: pointer;
+      background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .18); border-radius: 4px;
+    }
+    .chip:hover { background: rgba(255, 255, 255, .14); }
+    .chip.active { color: #ffd166; background: rgba(255, 209, 102, .18); border-color: #ffd166; }
+    .stepper { display: flex; align-items: center; gap: 8px; }
+    .stepper .who { font-size: 15px; }
+    .stepper button {
+      width: 32px; height: 32px; font: inherit; font-size: 18px; color: #fff; cursor: pointer;
+      background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .22); border-radius: 4px;
+    }
+    .stepper button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); }
+    .stepper button:disabled { opacity: .3; cursor: not-allowed; }
+    .stepper .val { width: 30px; text-align: center; font-size: 22px; font-weight: 700; }
+    .total { font-size: 13px; opacity: .7; }
+    .primary {
+      width: 100%; margin-top: 26px; padding: 14px; font: inherit; font-size: 20px; font-weight: 800; letter-spacing: 6px;
+      color: #14181d; background: #ffd166; border: none; border-radius: 6px; cursor: pointer;
+    }
+    .primary:hover { background: #ffdc85; }
+    .secondary {
+      width: 100%; margin-top: 12px; padding: 12px; font: inherit; font-size: 16px; letter-spacing: 4px;
+      color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .22); border-radius: 6px; cursor: pointer;
+    }
+    .secondary:hover { background: rgba(255, 255, 255, .16); }
+    .keys { margin-top: 18px; font-size: 13px; line-height: 2; opacity: .78; }
+    kbd {
+      padding: 1px 6px; margin: 0 2px; font: inherit; font-size: 12px;
+      border: 1px solid rgba(255, 255, 255, .35); border-radius: 3px;
+    }
+
+    #pause { cursor: pointer; }
+    #pause .panel { width: auto; text-align: center; }
+    #pause p { margin-top: 8px; opacity: .7; }
+
+    #endTitle { font-size: 54px; letter-spacing: 10px; text-align: center; }
+    #endTitle.win { color: #ffd166; }
+    #endTitle.lose { color: #ff7a6b; }
+    #endScore { margin: 8px 0 18px; text-align: center; font-size: 34px; font-weight: 800; }
+    #endScore i { margin: 0 14px; font-style: normal; opacity: .5; }
+    #endTable { width: 100%; border-collapse: collapse; font-size: 15px; }
+    #endTable th { padding: 6px 10px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); }
+    #endTable td { padding: 6px 10px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+    #endTable tr.me td { background: rgba(255, 209, 102, .12); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- 战斗 HUD -->
+  <div id="hud" class="hidden">
+    <div id="scorebar">
+      <div class="team blue"><span class="tname">蓝队</span><span class="num" id="scoreBlue">0</span></div>
+      <div class="mid"><div id="matchTarget">目标 20</div><div id="matchTimer">05:00</div></div>
+      <div class="team red"><span class="num" id="scoreRed">0</span><span class="tname">红队</span></div>
+    </div>
+    <canvas id="radar" width="170" height="170"></canvas>
+    <div id="killfeed"></div>
+    <div id="scope"></div>
+    <div id="dmgVignette"></div>
+    <div id="dmgDir"></div>
+    <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="floaters"></div>
+    <div id="killPopup"></div>
+    <div id="banner"></div>
+    <div id="respawn" class="hidden"></div>
+    <div id="healthBox">
+      <div class="label">生命</div>
+      <div id="healthNum">100</div>
+      <div class="bar"><div id="healthBar"></div></div>
+    </div>
+    <div id="weaponBox">
+      <div id="weaponName">AK-47</div>
+      <div><span id="ammoMag">30</span><span id="ammoReserve">/ 90</span></div>
+      <div id="bags"></div>
+    </div>
+  </div>
+
+  <!-- 开始界面 -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>运输船 · 团队竞技<small>Three.js 第一人称射击原型</small></h1>
+
+      <div class="section">
+        <h3>双方人数（总人数上限 10）</h3>
+        <div class="row">
+          <div class="stepper">
+            <span class="who b">我方</span>
+            <button id="blueMinus">−</button><span class="val" id="blueVal">5</span><button id="bluePlus">+</button>
+          </div>
+          <div class="stepper">
+            <span class="who r">敌方</span>
+            <button id="redMinus">−</button><span class="val" id="redVal">5</span><button id="redPlus">+</button>
+          </div>
+          <span class="total">总计 <span id="totalVal">10 / 10</span></span>
+        </div>
+        <div class="row" style="margin-top: 12px">
+          <button class="chip" data-blue="1" data-red="1">1 v 1</button>
+          <button class="chip" data-blue="2" data-red="2">2 v 2</button>
+          <button class="chip" data-blue="2" data-red="3">2 v 3</button>
+          <button class="chip" data-blue="3" data-red="3">3 v 3</button>
+          <button class="chip" data-blue="1" data-red="5">1 v 5</button>
+          <button class="chip" data-blue="5" data-red="1">5 v 1</button>
+          <button class="chip" data-blue="5" data-red="5">5 v 5</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>获胜击杀数</h3>
+        <div class="row">
+          <button class="chip" data-kill="10">10</button>
+          <button class="chip" data-kill="20">20</button>
+          <button class="chip" data-kill="30">30</button>
+          <button class="chip" data-kill="50">50</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>AI 难度</h3>
+        <div class="row">
+          <button class="chip" data-diff="easy">简单</button>
+          <button class="chip" data-diff="normal">普通</button>
+          <button class="chip" data-diff="hard">困难</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>画质（卡顿时可调低）</h3>
+        <div class="row">
+          <button class="chip" data-q="low">低</button>
+          <button class="chip" data-q="medium">中</button>
+          <button class="chip" data-q="high">高</button>
+          <button class="chip" data-q="ultra">极致</button>
+        </div>
+      </div>
+
+      <button class="primary" id="btnStart">开始战斗</button>
+
+      <div class="keys">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 狙击开镜<br />
+        <kbd>1</kbd>–<kbd>4</kbd> 切换背包　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>Esc</kbd> 暂停
+      </div>
+    </div>
+  </div>
+
+  <!-- 暂停 -->
+  <div id="pause" class="overlay hidden">
+    <div class="panel">
+      <h1>已暂停</h1>
+      <p>点击任意位置继续战斗</p>
+    </div>
+  </div>
+
+  <!-- 结算 -->
+  <div id="end" class="overlay hidden">
+    <div class="panel">
+      <div id="endTitle">胜利</div>
+      <div id="endScore"></div>
+      <table id="endTable"></table>
+      <button class="primary" id="btnRestart">再来一局</button>
+      <button class="secondary" id="btnMenu">返回主菜单</button>
+    </div>
+  </div>
+
+  <script src="vendor/three.min.js"></script>
+  <script src="src/config.js"></script>
+  <script src="src/gfx.js"></script>
+  <script src="src/audio.js"></script>
+  <script src="src/map.js"></script>
+  <script src="src/physics.js"></script>
+  <script src="src/effects.js"></script>
+  <script src="src/actor.js"></script>
+  <script src="src/weapons.js"></script>
+  <script src="src/player.js"></script>
+  <script src="src/ai.js"></script>
+  <script src="src/hud.js"></script>
+  <script src="src/game.js"></script>
+</body>
+</html>

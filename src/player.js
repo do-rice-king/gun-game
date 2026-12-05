@@ -1,0 +1,139 @@
+/* 玩家：第一人称移动、视角、镜头表现 */
+(function () {
+  'use strict';
+  const FPS = window.FPS;
+  const U = FPS.U;
+  const P = FPS.PLAYER;
+  const HALF_H = P.height / 2;
+  const DEG = Math.PI / 180;
+
+  function Player(game) {
+    FPS.Combatant.call(this, game, FPS.TEAM_BLUE, '你', true);
+    this.onGround = true;
+    this.lookDX = 0;
+    this.lookDY = 0;
+    this.stepDist = 0;
+    this.dip = 0;
+    this.dipVel = 0;
+    this.deathT = 0;
+    this.bobT = 0;
+  }
+  Player.prototype = Object.create(FPS.Combatant.prototype);
+  Player.prototype.constructor = Player;
+
+  Player.prototype.update = function (dt, input) {
+    const g = this.game;
+    const E = FPS.Effects;
+    const cam = g.camera;
+
+    if (!this.alive) {
+      // 死亡镜头：倒地并侧倾
+      this.deathT = Math.min(1, this.deathT + dt * 2.2);
+      const e = 1 - (1 - this.deathT) * (1 - this.deathT);
+      cam.position.set(this.pos.x, this.pos.y + P.eye - e * 1.25, this.pos.z);
+      cam.rotation.set(this.pitch * (1 - e) + e * 0.25, this.yaw, e * 0.55);
+      this.lookDX = 0;
+      this.lookDY = 0;
+      return;
+    }
+    this.deathT = 0;
+
+    // 视角
+    const zoom = g.fov / P.fov;
+    this.lookDX = input.dx;
+    this.lookDY = input.dy;
+    this.yaw -= input.dx * P.sensitivity * zoom;
+    this.pitch = U.clamp(this.pitch - input.dy * P.sensitivity * zoom, -1.5, 1.5);
+
+    // 移动
+    const k = input.keys;
+    const f = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
+    const r = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
+    const sy = Math.sin(this.yaw);
+    const cy = Math.cos(this.yaw);
+    let wx = -sy * f + cy * r;
+    let wz = -cy * f - sy * r;
+    const wl = Math.hypot(wx, wz);
+    const w = g.weapons;
+    let speed = P.speed * w.def.speedMul;
+    if (w.scopeT > 0.5 && w.def.scope) speed *= w.def.scope.moveMul;
+    if (wl > 0) {
+      wx = (wx / wl) * speed;
+      wz = (wz / wl) * speed;
+    }
+    const accel = this.onGround ? 14 : 2.5;
+    this.vel.x = U.damp(this.vel.x, wx, accel, dt);
+    this.vel.z = U.damp(this.vel.z, wz, accel, dt);
+
+    if (input.jump && this.onGround) {
+      this.vel.y = P.jumpVel;
+      this.onGround = false;
+      FPS.Audio.play('jump', 0.7);
+    }
+    // 竖直方向用速度 Verlet 积分，跳跃高度不随帧率变化
+    const vy0 = this.vel.y;
+    this.vel.y = Math.max(-25, this.vel.y - P.gravity * dt);
+    const dy = (vy0 + this.vel.y) * 0.5 * dt;
+
+    const c = _center.set(this.pos.x, this.pos.y + HALF_H, this.pos.z);
+    const res = FPS.Physics.moveActor(c, P.radius, HALF_H, P.radius, this.vel.x * dt, dy, this.vel.z * dt, g.map.colliders);
+    this.pos.set(c.x, c.y - HALF_H, c.z);
+    if (res.hitX) this.vel.x = 0;
+    if (res.hitZ) this.vel.z = 0;
+    if (res.ceil && this.vel.y > 0) this.vel.y = 0;
+    if (res.ground) {
+      if (!this.onGround && this.vel.y < -5) {
+        FPS.Audio.play('land', Math.min(1, -this.vel.y / 12));
+        this.dipVel -= Math.min(1.6, -this.vel.y * 0.12);
+      }
+      this.vel.y = 0;
+    }
+    this.onGround = res.ground;
+
+    // 脚步声
+    const hs = Math.hypot(this.vel.x, this.vel.z);
+    if (this.onGround && hs > 1) {
+      this.stepDist += hs * dt;
+      if (this.stepDist > 2.2) {
+        this.stepDist = 0;
+        FPS.Audio.play('step', 0.55, U.rand(0.9, 1.1));
+      }
+    }
+
+    // 落地下沉弹簧 + 行走晃动
+    this.dipVel += (-160 * this.dip - 18 * this.dipVel) * dt;
+    this.dip += this.dipVel * dt;
+    const amt = this.onGround ? Math.min(1, hs / P.speed) : 0;
+    this.bobT += dt * (3 + hs * 1.7);
+    const bob = Math.sin(this.bobT * 2) * 0.022 * amt;
+
+    // 镜头：基础视角 + 后坐偏移 + 震动
+    const sh = E.shakeOffset();
+    cam.position.set(this.pos.x, this.pos.y + P.eye + this.dip + bob, this.pos.z);
+    cam.rotation.set(
+      this.pitch + w.recoilC.pitch * DEG + sh.pitch,
+      this.yaw + w.recoilC.yaw * DEG + sh.yaw,
+      sh.roll
+    );
+  };
+
+  /** 受击：震屏、方向指示、音效 */
+  Player.prototype.onDamaged = function (amount, fromX, fromZ) {
+    const g = this.game;
+    FPS.Effects.shake(0.3 + amount / 90);
+    FPS.Audio.play('hurt', 0.9);
+    const dx = fromX - this.pos.x;
+    const dz = fromZ - this.pos.z;
+    const sy = Math.sin(this.yaw);
+    const cy = Math.cos(this.yaw);
+    const ang = Math.atan2(dx * cy - dz * sy, -dx * sy - dz * cy);
+    FPS.HUD.damageFrom(ang, amount);
+    this.pitch += U.rand(-0.012, 0.02);
+    this.yaw += U.rand(-0.012, 0.012);
+    FPS.HUD.vignette = Math.min(1, FPS.HUD.vignette + 0.35 + amount / 80);
+  };
+
+  const _center = new THREE.Vector3();
+
+  FPS.Player = Player;
+})();
