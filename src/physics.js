@@ -179,17 +179,24 @@
   const BODY_TOP = 1.42;
   const LEG_TOP = 0.75;
 
-  /** 射线与角色命中盒（头部球 + 身体盒），返回 { t, zone } 或 null。pos 为脚底。 */
-  P.rayHitActor = function (ox, oy, oz, dx, dy, dz, maxT, pos) {
+  /**
+   * 射线与角色命中盒（头部球 + 身体盒），返回 { t, zone } 或 null。pos 为脚底。
+   * crouch 为下蹲程度（0~1）：压低头、身与腿的判定高度，使下蹲时更不易被击中。
+   */
+  P.rayHitActor = function (ox, oy, oz, dx, dy, dz, maxT, pos, crouch) {
     let best = maxT;
     let zone = null;
+    const c = crouch || 0;
+    const headY = HEAD_Y - c * 0.34; // 1.56 → 1.22
+    const bodyTop = BODY_TOP - c * 0.4; // 1.42 → 1.02
+    const legTop = LEG_TOP - c * 0.25; // 0.75 → 0.50
     // 头
     const cx = ox - pos.x;
-    const cy = oy - (pos.y + HEAD_Y);
+    const cy = oy - (pos.y + headY);
     const cz = oz - pos.z;
     const b = cx * dx + cy * dy + cz * dz;
-    const c = cx * cx + cy * cy + cz * cz - HEAD_R * HEAD_R;
-    const disc = b * b - c;
+    const c2 = cx * cx + cy * cy + cz * cz - HEAD_R * HEAD_R;
+    const disc = b * b - c2;
     if (disc >= 0) {
       const t = -b - Math.sqrt(disc);
       if (t >= 0 && t < best) {
@@ -202,7 +209,7 @@
     let tmax = best;
     let ok = true;
     const mins = [pos.x - BODY_HALF, pos.y, pos.z - BODY_HALF];
-    const maxs = [pos.x + BODY_HALF, pos.y + BODY_TOP, pos.z + BODY_HALF];
+    const maxs = [pos.x + BODY_HALF, pos.y + bodyTop, pos.z + BODY_HALF];
     const o = [ox, oy, oz];
     const d = [dx, dy, dz];
     for (let a = 0; a < 3 && ok; a++) {
@@ -224,7 +231,7 @@
     if (ok && tmin < best) {
       best = tmin;
       const hy = oy + dy * tmin;
-      zone = hy < pos.y + LEG_TOP ? 'leg' : 'body';
+      zone = hy < pos.y + legTop ? 'leg' : 'body';
     }
     return zone ? { t: best, zone: zone } : null;
   };

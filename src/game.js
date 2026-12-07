@@ -18,6 +18,9 @@
   let state = 'menu'; // menu | playing | paused | ended
   let last = 0;
   let menuAngle = 0.6;
+  let menuCam = { rx: 50, rz: 38, h: 22, ty: 1.5 };
+  let mapDef = null;
+  let armorySlot = 0;
   const cfg = Object.assign({}, FPS.DEFAULTS);
   const input = { keys: {}, fire: false, firePressed: false, rmb: false, jump: false, dx: 0, dy: 0 };
   const _m = new THREE.Vector3();
@@ -32,6 +35,8 @@
   G.combatants = [];
   G.bots = [];
   G.player = null;
+  G.headshots = 0;
+  G.earned = 0;
 
   /* ---------- 画质与后期 ---------- */
   /** pr 为像素比上限，shadow 为阴影贴图边长，gtao 为环境光遮蔽分辨率比例（0 为关闭） */
@@ -152,8 +157,20 @@
     composer.setSize(window.innerWidth, window.innerHeight);
   }
 
-  /** 让阴影相机刚好包住甲板区域，最大化阴影分辨率 */
+  /** 让阴影相机刚好包住地图区域，最大化阴影分辨率 */
   function fitShadow() {
+    const b = G.map.bounds;
+    const pad = 2;
+    const x0 = b.x0 - pad;
+    const x1 = b.x1 + pad;
+    const z0 = b.z0 - pad;
+    const z1 = b.z1 + pad;
+    let top = 4;
+    for (let i = 0; i < G.map.colliders.length; i++) {
+      const c = G.map.colliders[i];
+      if (c.kind === 'floor' || c.kind === 'bound') continue;
+      top = Math.max(top, Math.min(c.max.y, 14));
+    }
     const tmp = new THREE.OrthographicCamera();
     tmp.position.copy(sun.position);
     tmp.lookAt(sun.target.position);
@@ -167,7 +184,7 @@
     let minZ = Infinity;
     let maxZ = -Infinity;
     for (let i = 0; i < 8; i++) {
-      v.set(i & 1 ? 33 : -33, i & 2 ? 7 : -0.5, i & 4 ? 14 : -14).applyMatrix4(inv);
+      v.set(i & 1 ? x1 : x0, i & 2 ? top : -0.5, i & 4 ? z1 : z0).applyMatrix4(inv);
       minX = Math.min(minX, v.x);
       maxX = Math.max(maxX, v.x);
       minY = Math.min(minY, v.y);
@@ -183,6 +200,55 @@
     sc.near = Math.max(0.5, -maxZ - 2);
     sc.far = -minZ + 2;
     sc.updateProjectionMatrix();
+  }
+
+  /** 释放地图几何体（材质多为共享缓存，保留以免影响其他地图） */
+  function disposeMap(group) {
+    group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+    });
+  }
+
+  /** 载入地图：重建场景、天空、光照与寻路网格 */
+  function loadMap(id) {
+    const def = FPS.MAPS.find((m) => m.id === id) || FPS.MAPS[0];
+    mapDef = def;
+    menuCam = def.menu;
+
+    if (G.map) {
+      G.scene.remove(G.map.group);
+      disposeMap(G.map.group);
+      G.map = null;
+    }
+    if (sky) {
+      G.scene.remove(sky);
+      sky.geometry.dispose();
+      sky.material.dispose();
+    }
+    sky = FPS.Gfx.buildSky(def.sunDir, def.skyPreset);
+    G.scene.add(sky);
+    if (G.scene.environment) G.scene.environment.dispose();
+    G.scene.environment = FPS.Gfx.buildEnvironment(renderer, sky);
+    G.scene.environmentIntensity = def.env;
+    G.scene.fog.color.copy(def.fogColor);
+    G.scene.fog.density = def.fogDensity;
+    renderer.toneMappingExposure = def.exposure;
+
+    SUN_DIR.copy(def.sunDir);
+    sun.position.copy(def.sunDir).multiplyScalar(60);
+    sun.color.setHex(def.sun.color);
+    sun.intensity = def.sun.intensity;
+
+    G.map = def.build({
+      sunDir: def.sunDir,
+      fogColor: def.fogColor,
+      fogDensity: def.fogDensity,
+      sky: def.skyPreset,
+    });
+    G.scene.add(G.map.group);
+    G.grid = FPS.Nav.build(G.map.colliders, G.map.bounds, 0.5, 0.45);
+    fitShadow();
+    if (G.weapons) G.weapons.vmScene.environment = G.scene.environment;
   }
 
   function applyQuality() {
@@ -212,11 +278,6 @@
 
     const scene = (G.scene = new THREE.Scene());
     scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
-    sky = FPS.Gfx.buildSky(SUN_DIR);
-    scene.add(sky);
-    const env = FPS.Gfx.buildEnvironment(renderer, sky);
-    scene.environment = env;
-    scene.environmentIntensity = 0.85;
 
     const camera = (G.camera = new THREE.PerspectiveCamera(P.fov, 1, 0.05, 1000));
     camera.rotation.order = 'YXZ';
@@ -227,15 +288,10 @@
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.025;
     scene.add(sun, sun.target);
-    fitShadow();
-
-    G.map = FPS.Map.build({ sunDir: SUN_DIR, fogColor: FOG_COLOR, fogDensity: FOG_DENSITY });
-    scene.add(G.map.group);
-    G.grid = FPS.Nav.build(G.map.colliders, FPS.Map.DECK, 0.5, 0.45);
 
     E.init(scene);
     G.weapons = new FPS.Weapons(G);
-    G.weapons.vmScene.environment = env;
+    loadMap(cfg.map);
     FPS.HUD.init(G);
     G.player = new FPS.Player(G);
 
@@ -275,6 +331,93 @@
     document.querySelectorAll('[data-q]').forEach((el) => {
       el.classList.toggle('active', el.dataset.q === cfg.quality);
     });
+    document.querySelectorAll('[data-map]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.map === cfg.map);
+    });
+    document.querySelectorAll('[data-time]').forEach((el) => {
+      el.classList.toggle('active', +el.dataset.time === cfg.timeLimit);
+    });
+    document.querySelectorAll('[data-mode]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.mode === cfg.mode);
+    });
+    document.querySelectorAll('[data-respawn]').forEach((el) => {
+      el.classList.toggle('active', +el.dataset.respawn === cfg.respawnDelay);
+    });
+    const rs = $('respawnRow');
+    if (rs) rs.classList.toggle('disabled', cfg.mode === 'combat');
+    const md = $('modeDesc');
+    if (md) {
+      const m = FPS.MODES.find((x) => x.id === cfg.mode);
+      md.textContent = m ? m.desc : '';
+    }
+    const def = FPS.MAPS.find((m) => m.id === cfg.map) || FPS.MAPS[0];
+    const desc = $('mapDesc');
+    if (desc) desc.textContent = def.desc;
+    updateCoins();
+  }
+
+  function updateCoins() {
+    const c = FPS.Store.coins();
+    const el = $('coinVal');
+    if (el) el.textContent = c;
+    const el2 = $('armoryCoins');
+    if (el2) el2.textContent = c;
+  }
+
+  /* ---------- 武器库与背包 ---------- */
+  function openArmory() {
+    armorySlot = 0;
+    renderArmory();
+    $('armory').classList.remove('hidden');
+    $('menu').classList.add('hidden');
+  }
+
+  function closeArmory() {
+    $('armory').classList.add('hidden');
+    $('menu').classList.remove('hidden');
+    renderMenu();
+  }
+
+  function renderArmory() {
+    const bag = FPS.Store.bag();
+    const slots = [];
+    for (let i = 0; i < FPS.BAG_SLOTS; i++) {
+      const id = bag[i];
+      const w = id ? FPS.WEAPONS[id] : null;
+      slots.push(
+        '<div class="slot' + (i === armorySlot ? ' active' : '') + (w ? '' : ' empty') + '" data-slot="' + i + '">' +
+          '<span class="sn">' + (i + 1) + '</span>' +
+          '<span class="sw">' + (w ? w.name : '空槽位') + '</span>' +
+          (w ? '<button class="slotx" data-act="unequip" data-slot="' + i + '" title="卸下">✕</button>' : '') +
+          '</div>'
+      );
+    }
+    $('armorySlots').innerHTML = slots.join('');
+
+    const coins = FPS.Store.coins();
+    const cards = FPS.WEAPON_ORDER.map((id) => {
+      const w = FPS.WEAPONS[id];
+      const owned = FPS.Store.owns(id);
+      const equipped = bag.indexOf(id) >= 0;
+      let btn;
+      if (owned) {
+        btn = '<button class="mini' + (equipped ? ' on' : '') + '" data-act="equip" data-id="' + id + '">' +
+          (equipped ? '已装备' : '装备到槽位 ' + (armorySlot + 1)) + '</button>';
+      } else {
+        btn = '<button class="mini buy" data-act="buy" data-id="' + id + '"' + (coins < w.price ? ' disabled' : '') + '>' +
+          w.price + ' 金币解锁</button>';
+      }
+      return (
+        '<div class="wcard' + (owned ? ' owned' : '') + '">' +
+        '<div class="wname">' + w.name + '<em>' + w.cls + '</em></div>' +
+        '<div class="wstats"><span>伤害 ' + w.damage + (w.pellets ? '×' + w.pellets : '') + '</span>' +
+        '<span>射速 ' + w.rpm + '</span><span>弹匣 ' + w.magSize + '</span></div>' +
+        '<div class="wbuy">' + btn + '</div>' +
+        '</div>'
+      );
+    }).join('');
+    $('armoryList').innerHTML = cards;
+    $('armoryCoins').textContent = coins;
   }
 
   function bindUI() {
@@ -310,6 +453,32 @@
         renderMenu();
       })
     );
+    document.querySelectorAll('[data-map]').forEach((el) =>
+      click(el, () => {
+        cfg.map = el.dataset.map;
+        loadMap(cfg.map);
+        renderMenu();
+      })
+    );
+    document.querySelectorAll('[data-time]').forEach((el) =>
+      click(el, () => {
+        cfg.timeLimit = +el.dataset.time;
+        renderMenu();
+      })
+    );
+    document.querySelectorAll('[data-mode]').forEach((el) =>
+      click(el, () => {
+        cfg.mode = el.dataset.mode;
+        renderMenu();
+      })
+    );
+    document.querySelectorAll('[data-respawn]').forEach((el) =>
+      click(el, () => {
+        if (cfg.mode === 'combat') return;
+        cfg.respawnDelay = +el.dataset.respawn;
+        renderMenu();
+      })
+    );
     const step = (id, team, d) =>
       click($(id), () => {
         const next = cfg[team] + d;
@@ -324,6 +493,43 @@
     click($('btnStart'), startMatch);
     click($('btnRestart'), startMatch);
     click($('btnMenu'), toMenu);
+    click($('btnArmory'), openArmory);
+    click($('btnArmoryBack'), closeArmory);
+
+    // 武器库：槽位选择 / 购买 / 装备 / 卸下
+    $('armory').addEventListener('click', (e) => {
+      const act = e.target.closest('[data-act]');
+      if (act) {
+        FPS.Audio.init();
+        const id = act.dataset.id;
+        if (act.dataset.act === 'buy') {
+          if (FPS.Store.buy(id)) {
+            FPS.Audio.play('buy', 0.9);
+            // 仅当目标槽位为空时自动装上，避免覆盖已装备的武器
+            if (!FPS.Store.bag()[armorySlot]) FPS.Store.setSlot(armorySlot, id);
+          } else {
+            FPS.Audio.play('deny', 0.8);
+          }
+        } else if (act.dataset.act === 'equip') {
+          FPS.Store.setSlot(armorySlot, id);
+          FPS.Audio.play('ui', 0.8);
+        } else if (act.dataset.act === 'unequip') {
+          if (FPS.Store.setSlot(+act.dataset.slot, null)) FPS.Audio.play('ui', 0.8);
+          else FPS.Audio.play('deny', 0.8);
+        }
+        renderArmory();
+        updateCoins();
+        return;
+      }
+      const slot = e.target.closest('[data-slot]');
+      if (slot) {
+        FPS.Audio.init();
+        FPS.Audio.play('ui', 0.8);
+        armorySlot = +slot.dataset.slot;
+        renderArmory();
+      }
+    });
+
     $('pause').addEventListener('click', () => {
       FPS.Audio.init();
       requestLock();
@@ -377,7 +583,8 @@
         case 'Digit2':
         case 'Digit3':
         case 'Digit4':
-          G.weapons.selectBag(+e.code.slice(5) - 1);
+        case 'Digit5':
+          G.weapons.selectSlot(+e.code.slice(5) - 1);
           break;
         case 'KeyR':
           G.weapons.reload();
@@ -512,7 +719,10 @@
     G.diff = FPS.DIFFICULTY[cfg.difficulty];
     G.score = [0, 0];
     G.time = 0;
-    G.timeLeft = R.timeLimit;
+    G.timeLeft = cfg.timeLimit;
+    G.headshots = 0;
+    G.earned = 0;
+    G.weapons.applyBag();
     G.fov = P.fov;
     G.fovPunch = 0;
     for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
@@ -547,7 +757,21 @@
     if (state !== 'playing') return;
     state = 'ended';
     resetInput();
-    FPS.HUD.showEnd(winner, G.score, G.combatants);
+    // 金币结算：击杀 + 爆头加成 + 胜负奖励
+    const eco = FPS.ECONOMY;
+    let coins = G.player.kills * eco.kill + G.headshots * eco.headshot;
+    coins += winner === 0 ? eco.win : winner === -1 ? eco.draw : eco.lose;
+    G.earned = coins;
+    FPS.Store.addCoins(coins);
+    FPS.Store.recordMatch(G.player.kills, winner === 0);
+    updateCoins();
+    FPS.HUD.showEnd(winner, G.score, G.combatants, coins);
+    const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
+    const em = $('endMode');
+    if (em) {
+      em.textContent =
+        (cfg.mode === 'combat' ? '竞技模式' : '团队竞技') + ' · ' + (opt ? opt.label : cfg.timeLimit + ' 秒');
+    }
     $('end').classList.remove('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
     FPS.Audio.play(winner === 0 ? 'win' : 'lose', 0.9);
@@ -567,7 +791,7 @@
     for (let i = 0; i < G.combatants.length; i++) {
       const c = G.combatants[i];
       if (!c.alive || c.team === shooter.team) continue;
-      const h = FPS.Physics.rayHitActor(ox, oy, oz, dx, dy, dz, bestT, c.pos);
+      const h = FPS.Physics.rayHitActor(ox, oy, oz, dx, dy, dz, bestT, c.pos, c.isPlayer ? c.crouch : 0);
       if (h && h.t < bestT) {
         bestT = h.t;
         victim = c;
@@ -608,9 +832,10 @@
     victim.health = 0;
     victim.alive = false;
     victim.deaths++;
-    victim.respawnTimer = R.respawnDelay;
+    victim.respawnTimer = cfg.mode === 'combat' ? Infinity : cfg.respawnDelay;
     victim.killedBy = attacker.name;
     attacker.kills++;
+    if (head && attacker.isPlayer) G.headshots++;
     G.score[attacker.team]++;
     if (victim.model) victim.model.die();
     FPS.HUD.killFeed(attacker.name, victim.name, attacker.weapon.name, head, attacker.team, victim.team);
@@ -642,11 +867,31 @@
     for (let i = 0; i < G.combatants.length; i++) {
       const c = G.combatants[i];
       if (c.alive) continue;
+      if (cfg.mode === 'combat') {
+        // 竞技模式：阵亡后不复活
+        if (c.isPlayer) respawnText = '已阵亡 · 观战至本局结束';
+        continue;
+      }
       c.respawnTimer -= dt;
       if (c.respawnTimer <= 0) spawn(c);
       else if (c.isPlayer) respawnText = '被 ' + c.killedBy + ' 击杀 · ' + Math.ceil(c.respawnTimer) + ' 秒后重生';
     }
     FPS.HUD.respawn(respawnText);
+
+    // 竞技模式：一方全灭即分出胜负
+    if (cfg.mode === 'combat') {
+      let blue = 0;
+      let red = 0;
+      for (let i = 0; i < G.combatants.length; i++) {
+        const c = G.combatants[i];
+        if (!c.alive) continue;
+        if (c.team === 0) blue++;
+        else red++;
+      }
+      if (blue === 0 || red === 0) {
+        endMatch(blue === 0 && red === 0 ? -1 : blue === 0 ? 1 : 0);
+      }
+    }
 
     // 视野：开镜缩放 + 开火瞬间的视野冲击
     const w = G.weapons;
@@ -689,10 +934,11 @@
     if (state === 'playing') {
       update(dt);
     } else if (state === 'menu') {
-      // 开始界面：镜头环绕运输船
+      // 开始界面：镜头环绕当前地图
       menuAngle += dt * 0.07;
-      G.camera.position.set(Math.cos(menuAngle) * 50, 22, Math.sin(menuAngle) * 38);
-      G.camera.lookAt(0, 1.5, 0);
+      const mc = menuCam;
+      G.camera.position.set(Math.cos(menuAngle) * mc.rx, mc.h, Math.sin(menuAngle) * mc.rz);
+      G.camera.lookAt(0, mc.ty, 0);
       G.map.update(G.clock);
       E.update(dt);
     }

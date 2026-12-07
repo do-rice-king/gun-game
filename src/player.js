@@ -17,6 +17,7 @@
     this.dipVel = 0;
     this.deathT = 0;
     this.bobT = 0;
+    this.crouch = 0; // 0 站立 ~ 1 完全下蹲
   }
   Player.prototype = Object.create(FPS.Combatant.prototype);
   Player.prototype.constructor = Player;
@@ -38,6 +39,14 @@
     }
     this.deathT = 0;
 
+    // 下蹲：按住 C 或 Z 切换，松开自动起身（不用 Ctrl，避免 Ctrl+W 关标签页）
+    const k0 = input.keys;
+    const wantCrouch = k0.KeyC || k0.KeyZ ? 1 : 0;
+    this.crouch = U.damp(this.crouch, wantCrouch, P.crouchLerp, dt);
+    if (this.crouch < 0.002) this.crouch = 0;
+    else if (this.crouch > 0.998) this.crouch = 1;
+    const eye = U.lerp(P.eye, P.crouchEye, this.crouch);
+
     // 视角
     const zoom = g.fov / P.fov;
     this.lookDX = input.dx;
@@ -56,6 +65,7 @@
     const wl = Math.hypot(wx, wz);
     const w = g.weapons;
     let speed = P.speed * w.def.speedMul;
+    speed *= U.lerp(1, P.crouchSpeed, this.crouch);
     if (w.scopeT > 0.5 && w.def.scope) speed *= w.def.scope.moveMul;
     if (wl > 0) {
       wx = (wx / wl) * speed;
@@ -109,7 +119,7 @@
 
     // 镜头：基础视角 + 后坐偏移 + 震动
     const sh = E.shakeOffset();
-    cam.position.set(this.pos.x, this.pos.y + P.eye + this.dip + bob, this.pos.z);
+    cam.position.set(this.pos.x, this.pos.y + eye + this.dip + bob, this.pos.z);
     cam.rotation.set(
       this.pitch + w.recoilC.pitch * DEG + sh.pitch,
       this.yaw + w.recoilC.yaw * DEG + sh.yaw,

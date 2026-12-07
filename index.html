@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>运输船 · 团队竞技</title>
+  <title>团队竞技场 · Three.js FPS</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -73,6 +73,17 @@
     #dmgVignette {
       position: absolute; inset: 0; opacity: 0;
       background: radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 52%, rgba(210, 10, 10, .58) 100%);
+    }
+    #invuln {
+      position: absolute; inset: 0; opacity: 0; transition: opacity .18s;
+      box-shadow: inset 0 0 110px rgba(80, 160, 255, .5);
+      border: 2px solid rgba(150, 205, 255, .5);
+    }
+    #invuln.show { opacity: 1; }
+    #invulnText {
+      position: absolute; left: 50%; top: 56%; transform: translateX(-50%);
+      font-size: 13px; letter-spacing: 2px; color: #a9d6ff;
+      text-shadow: 0 0 8px rgba(0, 0, 0, .85);
     }
     #dmgDir { position: absolute; left: 50%; top: 50%; }
     .dir {
@@ -203,6 +214,55 @@
     #endTitle.lose { color: #ff7a6b; }
     #endScore { margin: 8px 0 18px; text-align: center; font-size: 34px; font-weight: 800; }
     #endScore i { margin: 0 14px; font-style: normal; opacity: .5; }
+    #endCoins { margin-bottom: 14px; text-align: center; font-size: 15px; opacity: .9; }
+    #endCoins b { color: #ffd166; font-size: 19px; }
+
+    /* ---------- 钱包 / 武器库 ---------- */
+    .title-row { justify-content: space-between; align-items: flex-start; }
+    .wallet {
+      padding: 8px 14px; font-size: 14px; white-space: nowrap;
+      background: rgba(255, 209, 102, .12); border: 1px solid rgba(255, 209, 102, .5); border-radius: 6px;
+    }
+    .wallet b { color: #ffd166; font-size: 20px; margin-left: 4px; font-variant-numeric: tabular-nums; }
+    .hint { margin-top: 8px; font-size: 13px; opacity: .6; }
+    .panel.wide { width: min(1040px, 96vw); }
+    .slots { display: flex; gap: 10px; flex-wrap: wrap; }
+    .slot {
+      position: relative; min-width: 118px; padding: 10px 14px; cursor: pointer;
+      background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .18); border-radius: 5px;
+    }
+    .slot:hover { background: rgba(255, 255, 255, .12); }
+    .slot.active { border-color: #ffd166; background: rgba(255, 209, 102, .16); }
+    .slot.empty { opacity: .55; }
+    .slot .sn {
+      display: inline-block; min-width: 18px; margin-right: 8px; color: #ffd166; font-weight: 700;
+    }
+    .slot .sw { font-size: 15px; }
+    .slot .slotx {
+      position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; padding: 0;
+      font: inherit; font-size: 12px; line-height: 1; color: #fff; cursor: pointer;
+      background: rgba(0, 0, 0, .35); border: 1px solid rgba(255, 255, 255, .2); border-radius: 3px;
+    }
+    .slot .slotx:hover { background: #ff4d3d; }
+    .wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 10px; }
+    .wcard { padding: 12px 14px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .12); border-radius: 5px; }
+    .wcard.owned { border-color: rgba(109, 178, 255, .45); }
+    .wname { font-size: 17px; font-weight: 700; }
+    .wname em { margin-left: 8px; font-style: normal; font-size: 12px; opacity: .6; font-weight: 400; }
+    .wstats { display: flex; gap: 12px; margin-top: 6px; font-size: 12px; opacity: .72; }
+    .wbuy { margin-top: 10px; }
+    .mini {
+      width: 100%; padding: 7px; font: inherit; font-size: 13px; color: #fff; cursor: pointer;
+      background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .22); border-radius: 4px;
+    }
+    .mini:hover:not(:disabled) { background: rgba(255, 255, 255, .16); }
+    .mini.on { color: #6fb2ff; border-color: #4d9bff; background: rgba(77, 155, 255, .16); }
+    .mini.buy { color: #ffd166; border-color: rgba(255, 209, 102, .55); background: rgba(255, 209, 102, .14); }
+    .mini.buy:hover:not(:disabled) { background: rgba(255, 209, 102, .26); }
+    .mini:disabled { opacity: .38; cursor: not-allowed; }
+    .bag.empty { opacity: .4; }
+    .row.disabled { opacity: .35; pointer-events: none; }
+    #endMode { margin-bottom: 10px; text-align: center; font-size: 13px; opacity: .65; letter-spacing: 1px; }
     #endTable { width: 100%; border-collapse: collapse; font-size: 15px; }
     #endTable th { padding: 6px 10px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); }
     #endTable td { padding: 6px 10px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
@@ -223,6 +283,7 @@
     <div id="killfeed"></div>
     <div id="scope"></div>
     <div id="dmgVignette"></div>
+    <div id="invuln"><span id="invulnText">无敌 2.0s</span></div>
     <div id="dmgDir"></div>
     <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
     <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
@@ -245,7 +306,49 @@
   <!-- 开始界面 -->
   <div id="menu" class="overlay">
     <div class="panel">
-      <h1>运输船 · 团队竞技<small>Three.js 第一人称射击原型</small></h1>
+      <div class="row title-row">
+        <h1>团队竞技场<small>Three.js 第一人称射击原型 · 多地图 / 武器库</small></h1>
+        <div class="wallet">金币<b id="coinVal">0</b></div>
+      </div>
+
+      <div class="section">
+        <h3>地图</h3>
+        <div class="row">
+          <button class="chip" data-map="ship">运输船</button>
+          <button class="chip" data-map="desert">沙漠仓库</button>
+          <button class="chip" data-map="night">夜间港区</button>
+        </div>
+        <div class="hint" id="mapDesc">货轮甲板 · 集装箱纵横</div>
+      </div>
+
+      <div class="section">
+        <h3>对局时长（时间到按比分判定）</h3>
+        <div class="row">
+          <button class="chip" data-time="180">3 分钟</button>
+          <button class="chip" data-time="300">5 分钟</button>
+          <button class="chip" data-time="600">10 分钟</button>
+          <button class="chip" data-time="900">15 分钟</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>对局模式</h3>
+        <div class="row">
+          <button class="chip" data-mode="respawn">团队竞技</button>
+          <button class="chip" data-mode="combat">竞技模式</button>
+        </div>
+        <div class="hint" id="modeDesc">阵亡后按复活时间重生</div>
+      </div>
+
+      <div class="section" id="respawnRow">
+        <h3>复活时间</h3>
+        <div class="row">
+          <button class="chip" data-respawn="0">立即</button>
+          <button class="chip" data-respawn="3">3 秒</button>
+          <button class="chip" data-respawn="5">5 秒</button>
+          <button class="chip" data-respawn="10">10 秒</button>
+        </div>
+      </div>
 
       <div class="section">
         <h3>双方人数（总人数上限 10）</h3>
@@ -300,12 +403,35 @@
         </div>
       </div>
 
+      <button class="secondary" id="btnArmory">武器库 · 背包配置</button>
       <button class="primary" id="btnStart">开始战斗</button>
 
       <div class="keys">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 狙击开镜<br />
-        <kbd>1</kbd>–<kbd>4</kbd> 切换背包　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>Esc</kbd> 暂停
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 狙击开镜<br />
+        <kbd>1</kbd>–<kbd>5</kbd> 切换背包槽位　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>Esc</kbd> 暂停
       </div>
+    </div>
+  </div>
+
+  <!-- 武器库与背包 -->
+  <div id="armory" class="overlay hidden">
+    <div class="panel wide">
+      <div class="row title-row">
+        <h1>武器库 · 背包<small>用金币解锁武器，并配置出战的 5 个槽位（对应数字键 1–5）</small></h1>
+        <div class="wallet">金币<b id="armoryCoins">0</b></div>
+      </div>
+
+      <div class="section">
+        <h3>背包槽位（先选槽位，再点右侧武器卡装备）</h3>
+        <div class="slots" id="armorySlots"></div>
+      </div>
+
+      <div class="section">
+        <h3>武器库</h3>
+        <div class="wgrid" id="armoryList"></div>
+      </div>
+
+      <button class="primary" id="btnArmoryBack">返回主菜单</button>
     </div>
   </div>
 
@@ -321,7 +447,9 @@
   <div id="end" class="overlay hidden">
     <div class="panel">
       <div id="endTitle">胜利</div>
+      <div id="endMode"></div>
       <div id="endScore"></div>
+      <div id="endCoins"></div>
       <table id="endTable"></table>
       <button class="primary" id="btnRestart">再来一局</button>
       <button class="secondary" id="btnMenu">返回主菜单</button>
@@ -330,9 +458,11 @@
 
   <script src="vendor/three.min.js"></script>
   <script src="src/config.js"></script>
+  <script src="src/store.js"></script>
   <script src="src/gfx.js"></script>
   <script src="src/audio.js"></script>
   <script src="src/map.js"></script>
+  <script src="src/maps.js"></script>
   <script src="src/physics.js"></script>
   <script src="src/effects.js"></script>
   <script src="src/actor.js"></script>

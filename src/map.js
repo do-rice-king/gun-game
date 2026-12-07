@@ -472,6 +472,7 @@
         uFogColor: { value: fogColor.clone() },
         uFogDensity: { value: fogDensity },
         uHull: { value: new THREE.Vector4(-44, -13.3, 42.3, 13.3) },
+        ...G.skyUniforms(opt.sky),
       },
       vertexShader: [
         'varying vec3 vWorld;',
@@ -489,6 +490,7 @@
         'uniform float uFogDensity;',
         'uniform vec4 uHull;',
         'varying vec3 vWorld;',
+        G.SKY_UNIFORMS_GLSL,
         G.SKY_GLSL,
         'void main() {',
         '  vec3 V = cameraPosition - vWorld;',
@@ -543,6 +545,7 @@
       spawns: spawns,
       radarRects: radarRects,
       detail: detail,
+      bounds: DECK,
       update: function (time) {
         seaMat.uniforms.uTime.value = time;
       },

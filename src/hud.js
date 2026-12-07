@@ -24,7 +24,7 @@
     [
       'hud', 'scoreBlue', 'scoreRed', 'matchTarget', 'matchTimer', 'radar', 'killfeed', 'crosshair',
       'hitmarker', 'scope', 'dmgVignette', 'dmgDir', 'floaters', 'killPopup', 'healthBox', 'healthNum',
-      'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner',
+      'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'invuln', 'invulnText',
     ].forEach((id) => (els[id] = $(id)));
     radarCtx = els.radar.getContext('2d');
 
@@ -40,12 +40,22 @@
       els.dmgDir.appendChild(el);
       dirs.push({ el: el, life: 0 });
     }
-    FPS.LOADOUTS.forEach((l, i) => {
-      const b = document.createElement('div');
-      b.className = 'bag';
-      b.innerHTML = '<b>' + (i + 1) + '</b>' + FPS.WEAPONS[l.primary].name;
-      els.bags.appendChild(b);
-    });
+    H.buildBags();
+  };
+
+  /** 背包槽位条：按当前背包生成（含空槽位） */
+  H.buildBags = function () {
+    const bag = FPS.Store.bag();
+    els.bags.innerHTML = '';
+    for (let i = 0; i < FPS.BAG_SLOTS; i++) {
+      const id = bag[i];
+      const w = id ? FPS.WEAPONS[id] : null;
+      const el = document.createElement('div');
+      el.className = 'bag' + (w ? '' : ' empty');
+      el.dataset.slot = i;
+      el.innerHTML = '<b>' + (i + 1) + '</b>' + (w ? w.name : '空');
+      els.bags.appendChild(el);
+    }
   };
 
   H.show = function (v) {
@@ -53,8 +63,12 @@
   };
 
   H.reset = function (cfg) {
-    cache.hp = cache.wkey = cache.score = cache.timer = null;
-    els.matchTarget.textContent = '目标 ' + cfg.killTarget;
+    cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = null;
+    const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
+    const timeLabel = opt ? opt.label : Math.round(cfg.timeLimit / 60) + ' 分钟';
+    els.matchTarget.textContent =
+      (cfg.mode === 'combat' ? '竞技模式' : '目标 ' + cfg.killTarget) + ' · ' + timeLabel;
+    H.buildBags();
     els.killfeed.innerHTML = '';
     feed.length = 0;
     floaters.forEach((f) => {
@@ -172,7 +186,7 @@
     // 武器与弹药
     const b = w.bag;
     const reloading = w.reloadT >= 0;
-    const wkey = w.cur + '|' + b.ammo + '|' + b.reserve + '|' + reloading;
+    const wkey = w.bags.map((x) => x.def.id).join(',') + '|' + w.cur + '|' + b.ammo + '|' + b.reserve + '|' + reloading;
     if (wkey !== cache.wkey) {
       cache.wkey = wkey;
       els.weaponName.textContent = b.def.name + ' · ' + b.def.cls;
@@ -180,7 +194,9 @@
       els.ammoReserve.textContent = '/ ' + b.reserve;
       els.ammoMag.classList.toggle('empty', !reloading && b.ammo <= Math.ceil(b.def.magSize * 0.2));
       const nodes = els.bags.children;
-      for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle('active', i === w.cur);
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].classList.toggle('active', +nodes[i].dataset.slot === b.slot);
+      }
     }
 
     // 比分与时间
@@ -194,6 +210,15 @@
     if (tt !== cache.timer) {
       cache.timer = tt;
       els.matchTimer.textContent = tt;
+    }
+
+    // 复活无敌倒计时
+    const inv = p.alive && p.spawnProtect > 0 ? p.spawnProtect : 0;
+    const invKey = inv > 0 ? inv.toFixed(1) : '0';
+    if (invKey !== cache.inv) {
+      cache.inv = invKey;
+      els.invuln.classList.toggle('show', inv > 0);
+      els.invulnText.textContent = '无敌 ' + inv.toFixed(1) + 's';
     }
 
     // 受击红屏 + 低血量脉动
@@ -274,7 +299,7 @@
     // 地图（以前进方向为上）
     ctx.setTransform(cy * scale, sy * scale, -sy * scale, cy * scale, c, c);
     ctx.fillStyle = 'rgba(150,170,185,0.38)';
-    const deck = FPS.Map.DECK;
+    const deck = game.map.bounds;
     ctx.fillRect(deck.x0 - p.pos.x, deck.z0 - p.pos.z, deck.x1 - deck.x0, deck.z1 - deck.z0);
     const rects = game.map.radarRects;
     ctx.fillStyle = 'rgba(205,215,225,0.75)';
@@ -334,7 +359,7 @@
   }
 
   /* ---------- 结算 ---------- */
-  H.showEnd = function (winner, score, list) {
+  H.showEnd = function (winner, score, list, coins) {
     const title = $('endTitle');
     title.textContent = winner === 0 ? '胜利' : winner === 1 ? '失败' : '平局';
     title.className = winner === 0 ? 'win' : winner === 1 ? 'lose' : 'draw';
@@ -350,5 +375,10 @@
       .join('');
     $('endTable').innerHTML =
       '<tr><th>玩家</th><th>阵营</th><th>击杀</th><th>阵亡</th></tr>' + rows;
+    const ec = $('endCoins');
+    if (ec) {
+      ec.innerHTML = '本局获得 <b>+' + (coins || 0) + '</b> 金币　总余额 <b>' + FPS.Store.coins() + '</b>';
+      ec.classList.add('show');
+    }
   };
 })();

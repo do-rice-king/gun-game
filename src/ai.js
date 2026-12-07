@@ -271,9 +271,10 @@
     let aligned = false;
 
     if (chasing) {
-      // 瞄准点 = 目标躯干 + 瞄准误差
+      // 瞄准点 = 目标躯干（跟随下蹲姿态）+ 瞄准误差
       const ax = t.pos.x + this.aimErr.x - ox;
-      const ay = t.pos.y + 1.0 + this.aimErr.y - oy; // 瞄准腹部，避免 AI 频繁爆头
+      const chest = t.crouch > 0.4 ? 0.72 : 1.0;
+      const ay = t.pos.y + chest + this.aimErr.y - oy; // 瞄准腹部，避免 AI 频繁爆头
       const az = t.pos.z + this.aimErr.z - oz;
       wantYaw = Math.atan2(-ax, -az);
       wantPitch = Math.atan2(ay, Math.hypot(ax, az));
@@ -357,27 +358,29 @@
     this.burstShot++;
 
     const spread = (def.spreadBase * 0.6 + 0.6 + Math.min(this.burstShot, 8) * def.spreadShot * 0.7) * DEG;
-    const r = Math.tan(spread) * Math.sqrt(Math.random());
-    const a = Math.random() * Math.PI * 2;
-    const cp = Math.cos(this.pitch);
-    _v.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
-    // 在垂直于弹道的平面上偏移
-    const rx = Math.cos(this.yaw);
-    const rz = -Math.sin(this.yaw);
-    const ux = -_v.y * rz;
-    const uy = _v.z * rx - _v.x * rz;
-    const uz = _v.y * rx;
-    const ca = Math.cos(a) * r;
-    const sa = Math.sin(a) * r;
-    _v.x += rx * ca + ux * sa;
-    _v.y += uy * sa;
-    _v.z += rz * ca + uz * sa;
-    _v.normalize();
-
+    const pellets = def.pellets || 1;
     const ox = this.pos.x;
     const oy = this.pos.y + EYE;
     const oz = this.pos.z;
-    g.fireBullet(this, ox, oy, oz, _v.x, _v.y, _v.z, def);
+    for (let i = 0; i < pellets; i++) {
+      const r = Math.tan(spread) * Math.sqrt(Math.random());
+      const a = Math.random() * Math.PI * 2;
+      const cp = Math.cos(this.pitch);
+      _v.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+      // 在垂直于弹道的平面上偏移
+      const rx = Math.cos(this.yaw);
+      const rz = -Math.sin(this.yaw);
+      const ux = -_v.y * rz;
+      const uy = _v.z * rx - _v.x * rz;
+      const uz = _v.y * rx;
+      const ca = Math.cos(a) * r;
+      const sa = Math.sin(a) * r;
+      _v.x += rx * ca + ux * sa;
+      _v.y += uy * sa;
+      _v.z += rz * ca + uz * sa;
+      _v.normalize();
+      g.fireBullet(this, ox, oy, oz, _v.x, _v.y, _v.z, def);
+    }
     this.model.muzzleWorld(_c);
     FPS.Effects.muzzleFlash(_c.x, _c.y, _c.z, def.flashScale);
     FPS.Audio.playAt(def.sound, ox, oy, oz, 0.9);

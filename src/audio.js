@@ -106,6 +106,42 @@
       tone(d, t, 0.09, 0.55, 'sine', 220 * p, 80);
       noise(d, t + 0.015, 0.22, 0.1, 'lowpass', 1400, 500, 0.5);
     },
+    g18(d, t, p) {
+      noise(d, t, 0.12, 0.7, 'bandpass', 2300 * p, 800 * p, 0.9);
+      noise(d, t, 0.03, 0.6, 'highpass', 4800, null, 0.5);
+      tone(d, t, 0.1, 0.7, 'sine', 240 * p, 90);
+      noise(d, t + 0.015, 0.2, 0.1, 'lowpass', 1100, 400, 0.5);
+    },
+    m870(d, t, p) {
+      noise(d, t, 0.34, 1.0, 'lowpass', 2000 * p, 140, 0.6);
+      noise(d, t, 0.05, 0.9, 'highpass', 2600, null, 0.5);
+      tone(d, t, 0.3, 1.0, 'sine', 95 * p, 30);
+      noise(d, t + 0.03, 0.8, 0.28, 'lowpass', 600, 120, 0.5);
+    },
+    vector(d, t, p) {
+      noise(d, t, 0.08, 0.55, 'bandpass', 2700 * p, 1000 * p, 0.9);
+      noise(d, t, 0.025, 0.45, 'highpass', 5600, null, 0.5);
+      tone(d, t, 0.07, 0.5, 'sine', 260 * p, 110);
+      noise(d, t + 0.01, 0.18, 0.09, 'lowpass', 1500, 550, 0.5);
+    },
+    mk14(d, t, p) {
+      noise(d, t, 0.2, 0.9, 'bandpass', 1700 * p, 600 * p, 0.8);
+      noise(d, t, 0.05, 0.85, 'highpass', 3800, null, 0.5);
+      tone(d, t, 0.16, 0.85, 'sine', 165 * p, 55);
+      noise(d, t + 0.02, 0.5, 0.22, 'lowpass', 950, 220, 0.5);
+    },
+    m249(d, t, p) {
+      noise(d, t, 0.18, 0.95, 'lowpass', 1500 * p, 320, 0.7);
+      noise(d, t, 0.04, 0.8, 'highpass', 3200, null, 0.5);
+      tone(d, t, 0.15, 0.9, 'sine', 125 * p, 42);
+      noise(d, t + 0.02, 0.4, 0.2, 'lowpass', 800, 180, 0.5);
+    },
+    svd(d, t, p) {
+      noise(d, t, 0.26, 1.0, 'lowpass', 2600 * p, 220, 0.6);
+      noise(d, t, 0.06, 0.95, 'highpass', 3400, null, 0.5);
+      tone(d, t, 0.22, 1.0, 'sine', 130 * p, 34);
+      noise(d, t + 0.03, 0.9, 0.26, 'lowpass', 680, 140, 0.5);
+    },
     magOut(d, t) {
       noise(d, t, 0.06, 0.35, 'bandpass', 2500, null, 2);
       tone(d, t, 0.05, 0.15, 'square', 180);
@@ -171,6 +207,19 @@
     },
     ui(d, t) {
       tone(d, t, 0.05, 0.2, 'sine', 660, 880);
+    },
+    buy(d, t) {
+      tone(d, t, 0.08, 0.26, 'triangle', 720, 980);
+      tone(d, t + 0.08, 0.16, 0.24, 'triangle', 980, 1320);
+      noise(d, t, 0.04, 0.12, 'highpass', 4200, null, 1);
+    },
+    deny(d, t) {
+      tone(d, t, 0.12, 0.24, 'square', 200, 140);
+      tone(d, t + 0.1, 0.12, 0.2, 'square', 160, 110);
+    },
+    coin(d, t) {
+      tone(d, t, 0.07, 0.22, 'sine', 1180, 1180);
+      tone(d, t + 0.06, 0.14, 0.2, 'sine', 1560, 1560);
     },
     start(d, t) {
       tone(d, t, 0.12, 0.25, 'triangle', 440);

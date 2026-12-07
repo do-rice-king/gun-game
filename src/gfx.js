@@ -350,6 +350,96 @@
   }
   G.crateSet = crateSet;
 
+  /** 水泥地面：骨料颗粒 + 伸缩缝 + 油污 */
+  function concreteSet() {
+    return cached('concrete', () => {
+      const S = 512;
+      const set = bake(S, S, (u, v, o) => {
+        const n = fbm(u * 10, v * 10, 10, 10, 4, 131);
+        const grain = fbm(u * 48, v * 48, 48, 48, 2, 137);
+        const ju = (u * 4) % 1;
+        const jv = (v * 4) % 1;
+        const joint = Math.min(Math.min(ju, 1 - ju), Math.min(jv, 1 - jv)) < 0.012 ? 1 : 0;
+        const stain = clamp01((fbm(u * 3, v * 3, 3, 3, 3, 139) - 0.52) * 3.2);
+        const tone = 0.82 + 0.24 * n + (grain - 0.5) * 0.1;
+        let r = 150 * tone;
+        let g = 148 * tone;
+        let b = 143 * tone;
+        r = r * (1 - stain) + 96 * stain;
+        g = g * (1 - stain) + 92 * stain;
+        b = b * (1 - stain) + 84 * stain;
+        if (joint) {
+          r *= 0.55;
+          g *= 0.55;
+          b *= 0.55;
+        }
+        o.r = r;
+        o.g = g;
+        o.b = b;
+        o.a = 1;
+        o.h = joint ? 0.1 : 0.5 + (n - 0.5) * 0.12;
+        o.rough = clamp01(0.78 + 0.16 * n - stain * 0.2);
+        o.metal = 0;
+        o.ao = joint ? 0.6 : 1;
+      });
+      return finish(set, 1.4);
+    });
+  }
+  G.concreteSet = concreteSet;
+
+  /** 沙地：风纹 + 碎石 */
+  function sandSet() {
+    return cached('sand', () => {
+      const S = 512;
+      const set = bake(S, S, (u, v, o) => {
+        const ripple = Math.sin((u * 26 + fbm(u * 4, v * 4, 4, 4, 3, 151) * 6) * Math.PI) * 0.5 + 0.5;
+        const n = fbm(u * 8, v * 8, 8, 8, 4, 157);
+        const peb = fbm(u * 60, v * 60, 60, 60, 2, 163);
+        const tone = 0.78 + 0.3 * n + 0.12 * ripple + (peb - 0.5) * 0.16;
+        o.r = 198 * tone;
+        o.g = 166 * tone;
+        o.b = 116 * tone;
+        o.a = 1;
+        o.h = 0.5 + (ripple - 0.5) * 0.35 + (n - 0.5) * 0.15;
+        o.rough = clamp01(0.92 - 0.08 * peb);
+        o.metal = 0;
+        o.ao = 0.92 + 0.08 * ripple;
+      });
+      return finish(set, 1.1);
+    });
+  }
+  G.sandSet = sandSet;
+
+  /** 波纹铁皮墙（仓库与厂房外墙） */
+  function corrugatedSet() {
+    return cached('corr', () => {
+      const S = 512;
+      const set = bake(S, S, (u, v, o) => {
+        const t = (u * 26) % 1;
+        const rib = t < 0.2 ? t / 0.2 : t < 0.5 ? 1 : t < 0.7 ? 1 - (t - 0.5) / 0.2 : 0;
+        const n = fbm(u * 9, v * 9, 9, 9, 4, 171);
+        const rust = clamp01((n - 0.66) * 3.4);
+        const base = 0.7 + 0.35 * n;
+        let r = 168 * base;
+        let g = 170 * base;
+        let b = 168 * base;
+        r = r * (1 - rust) + 128 * rust;
+        g = g * (1 - rust) + 74 * rust;
+        b = b * (1 - rust) + 40 * rust;
+        o.r = r;
+        o.g = g;
+        o.b = b;
+        o.a = 1;
+        o.h = 0.1 + rib * 0.7;
+        o.rough = clamp01(0.5 + 0.2 * n + rust * 0.35);
+        o.metal = clamp01(0.55 - rust * 0.45);
+        o.ao = 0.72 + rib * 0.28;
+      });
+      return finish(set, 2.4);
+    });
+  }
+  G.corrugatedSet = corrugatedSet;
+
   /** 集装箱通用叠加层：波纹法线、污渍与锈迹（颜色层带透明度，按箱体颜色叠加） */
   function containerBase() {
     return cached('cbase', () => {
@@ -719,7 +809,7 @@
       g.add(rb(0.038, 0.1, 0.045, M.green, 0, -0.085, 0.1, { rx: 0.3 }));
       muzzle = new THREE.Vector3(0, 0.01, -0.87);
       handZ = -0.3;
-    } else {
+    } else if (id === 'mp5') {
       g.add(rb(0.045, 0.075, 0.26, M.steel, 0, 0, -0.02));
       g.add(rb(0.05, 0.05, 0.14, M.polymer, 0, -0.01, -0.21));
       g.add(cylZ(0.009, 0.009, 0.1, M.steel, 0, 0.005, -0.33, seg));
@@ -728,6 +818,128 @@
       g.add(cylZ(0.006, 0.006, 0.2, M.steel, 0.02, 0, 0.22, 6));
       g.add(cylZ(0.006, 0.006, 0.2, M.steel, -0.02, 0, 0.22, 6));
       g.add(rb(0.035, 0.05, 0.03, M.polymer, 0, -0.01, 0.33));
+      g.add(rb(0.036, 0.095, 0.045, M.polymer, 0, -0.08, 0.06, { rx: 0.3 }));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.04, -0.07);
+      mag.add(rb(0.028, 0.17, 0.045, M.steel, 0, -0.08, -0.01, { rx: -0.2 }));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.005, -0.4);
+      handZ = -0.21;
+    } else if (id === 'g18') {
+      // 手枪：套筒 + 套筒座 + 握把
+      g.add(rb(0.034, 0.048, 0.2, M.steel, 0, 0.022, -0.05));
+      g.add(rb(0.03, 0.03, 0.18, M.polymer, 0, -0.012, -0.04));
+      g.add(cylZ(0.007, 0.007, 0.03, M.dark, 0, 0.022, -0.16, seg));
+      g.add(rb(0.008, 0.012, 0.012, M.dark, 0, 0.05, -0.135));
+      g.add(rb(0.022, 0.014, 0.014, M.dark, 0, 0.05, 0.04));
+      g.add(rb(0.012, 0.03, 0.06, M.polymer, 0, -0.036, -0.005));
+      g.add(rb(0.034, 0.115, 0.048, M.polymer, 0, -0.08, 0.045, { rx: 0.22 }));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.055, 0.048);
+      mag.add(rb(0.026, 0.1, 0.036, M.steel, 0, -0.045, 0.004, { rx: 0.22 }));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.022, -0.18);
+      handZ = -0.02;
+    } else if (id === 'm870') {
+      // 霰弹枪：机匣 + 枪管 + 弹仓管 + 护木 + 枪托
+      g.add(rb(0.05, 0.072, 0.3, M.steel, 0, 0, 0));
+      g.add(cylZ(0.013, 0.013, 0.5, M.steel, 0, 0.022, -0.4, seg));
+      g.add(cylZ(0.012, 0.012, 0.38, M.dark, 0, -0.024, -0.35, seg));
+      g.add(rb(0.054, 0.052, 0.17, M.wood, 0, -0.024, -0.36));
+      g.add(rb(0.044, 0.088, 0.3, M.wood, 0, -0.032, 0.3, { rx: -0.1 }));
+      g.add(rb(0.04, 0.1, 0.05, M.wood, 0, -0.085, 0.1, { rx: 0.3 }));
+      g.add(rb(0.009, 0.015, 0.013, M.dark, 0, 0.043, -0.63));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.03, -0.06);
+      mag.add(rb(0.022, 0.022, 0.09, M.dark, 0, -0.022, -0.01));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.022, -0.66);
+      handZ = -0.36;
+    } else if (id === 'vector') {
+      // 冲锋枪：上机匣 + 导轨光学座 + 前握把 + 折叠托
+      g.add(rb(0.046, 0.07, 0.26, M.polymer, 0, 0.01, -0.02));
+      g.add(rb(0.04, 0.05, 0.2, M.dark, 0, -0.042, 0.0));
+      g.add(rb(0.03, 0.032, 0.11, M.dark, 0, 0.032, -0.2));
+      g.add(cylZ(0.008, 0.008, 0.1, M.steel, 0, 0.006, -0.3, seg));
+      g.add(cylZ(0.013, 0.013, 0.07, M.dark, 0, 0.006, -0.36, seg));
+      g.add(rb(0.022, 0.03, 0.1, M.dark, 0, 0.062, 0.0, { r: 0.008 }));
+      g.add(rb(0.028, 0.05, 0.032, M.dark, 0, 0.082, -0.02));
+      g.add(rb(0.03, 0.048, 0.2, M.polymer, 0, 0.0, 0.24));
+      g.add(rb(0.038, 0.1, 0.046, M.polymer, 0, -0.085, 0.07, { rx: 0.3 }));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.05, -0.09);
+      mag.add(rb(0.028, 0.19, 0.042, M.steel, 0, -0.09, 0, { rx: 0.06 }));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.006, -0.4);
+      handZ = -0.2;
+    } else if (id === 'mk14') {
+      // 精确射手步枪：胡桃木护木 + 长枪管 + 瞄准镜
+      g.add(rb(0.05, 0.07, 0.4, M.steel, 0, 0, -0.02));
+      g.add(rb(0.048, 0.05, 0.26, M.wood, 0, -0.004, -0.33));
+      g.add(cylZ(0.0105, 0.009, 0.36, M.steel, 0, 0.01, -0.62, seg));
+      g.add(cylZ(0.014, 0.014, 0.05, M.dark, 0, 0.01, -0.8, seg));
+      g.add(rb(0.008, 0.04, 0.012, M.dark, 0, 0.05, -0.76));
+      g.add(rb(0.044, 0.082, 0.28, M.wood, 0, -0.028, 0.32, { rx: -0.08 }));
+      g.add(rb(0.04, 0.1, 0.05, M.wood, 0, -0.085, 0.08, { rx: 0.3 }));
+      g.add(rb(0.02, 0.03, 0.03, M.dark, 0, 0.05, -0.17));
+      g.add(rb(0.02, 0.03, 0.03, M.dark, 0, 0.05, -0.02));
+      g.add(cylZ(0.02, 0.02, 0.24, M.dark, 0, 0.085, -0.09, seg));
+      g.add(cylZ(0.026, 0.024, 0.06, M.dark, 0, 0.085, -0.23, seg));
+      g.add(cylZ(0.024, 0.022, 0.05, M.dark, 0, 0.085, 0.05, seg));
+      g.add(cylZ(0.023, 0.023, 0.004, M.lens, 0, 0.085, -0.262, seg));
+      g.add(cylZ(0.021, 0.021, 0.004, M.lens, 0, 0.085, 0.077, seg));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.04, -0.07);
+      mag.add(rb(0.034, 0.1, 0.075, M.steel, 0, -0.05, -0.005, { rx: -0.15 }));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.01, -0.83);
+      handZ = -0.33;
+    } else if (id === 'm249') {
+      // 轻机枪：长机匣 + 提把 + 两脚架 + 弹箱
+      g.add(rb(0.055, 0.08, 0.42, M.steel, 0, 0, -0.02));
+      g.add(rb(0.05, 0.03, 0.3, M.dark, 0, 0.05, -0.06, { r: 0.008 }));
+      g.add(rb(0.05, 0.058, 0.2, M.polymer, 0, 0.0, -0.33));
+      g.add(cylZ(0.012, 0.011, 0.4, M.steel, 0, 0.006, -0.6, seg));
+      g.add(cylZ(0.015, 0.015, 0.06, M.dark, 0, 0.006, -0.82, seg));
+      g.add(rb(0.012, 0.05, 0.012, M.dark, 0, 0.042, -0.7));
+      g.add(rb(0.03, 0.05, 0.03, M.dark, 0, 0.082, -0.1));
+      g.add(rb(0.028, 0.026, 0.11, M.dark, 0, 0.098, 0.04, { r: 0.01 }));
+      g.add(rb(0.046, 0.09, 0.26, M.polymer, 0, -0.024, 0.34));
+      g.add(rb(0.038, 0.1, 0.046, M.polymer, 0, -0.085, 0.09, { rx: 0.3 }));
+      g.add(cylZ(0.006, 0.006, 0.24, M.steel, 0.03, -0.05, -0.44, 6));
+      g.add(cylZ(0.006, 0.006, 0.24, M.steel, -0.03, -0.05, -0.44, 6));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.055, -0.08);
+      mag.add(rb(0.092, 0.115, 0.13, M.green, 0, -0.06, 0));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.006, -0.86);
+      handZ = -0.33;
+    } else if (id === 'svd') {
+      // 连狙：长管 + 枪托 + 高倍镜
+      g.add(rb(0.05, 0.07, 0.42, M.steel, 0, 0, -0.02));
+      g.add(rb(0.046, 0.05, 0.24, M.wood, 0, -0.004, -0.32));
+      g.add(cylZ(0.011, 0.0095, 0.5, M.steel, 0, 0.01, -0.66, seg));
+      g.add(cylZ(0.014, 0.014, 0.06, M.dark, 0, 0.01, -0.92, seg));
+      g.add(rb(0.008, 0.045, 0.012, M.dark, 0, 0.05, -0.87));
+      g.add(rb(0.042, 0.06, 0.3, M.wood, 0, -0.022, 0.33, { rx: -0.06 }));
+      g.add(rb(0.04, 0.1, 0.05, M.wood, 0, -0.085, 0.09, { rx: 0.3 }));
+      g.add(rb(0.02, 0.03, 0.03, M.dark, 0, 0.05, -0.19));
+      g.add(rb(0.02, 0.03, 0.03, M.dark, 0, 0.05, -0.02));
+      g.add(cylZ(0.021, 0.021, 0.28, M.dark, 0, 0.088, -0.1, seg));
+      g.add(cylZ(0.027, 0.025, 0.07, M.dark, 0, 0.088, -0.27, seg));
+      g.add(cylZ(0.024, 0.022, 0.05, M.dark, 0, 0.088, 0.06, seg));
+      g.add(cylZ(0.024, 0.024, 0.004, M.lens, 0, 0.088, -0.307, seg));
+      g.add(cylZ(0.021, 0.021, 0.004, M.lens, 0, 0.088, 0.087, seg));
+      mag = new THREE.Group();
+      mag.position.set(0, -0.04, -0.08);
+      mag.add(rb(0.034, 0.11, 0.08, M.steel, 0, -0.055, -0.005, { rx: -0.15 }));
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, 0.01, -0.96);
+      handZ = -0.32;
+    } else {
+      g.add(rb(0.045, 0.075, 0.26, M.steel, 0, 0, -0.02));
+      g.add(rb(0.05, 0.05, 0.14, M.polymer, 0, -0.01, -0.21));
+      g.add(cylZ(0.009, 0.009, 0.1, M.steel, 0, 0.005, -0.33, seg));
       g.add(rb(0.036, 0.095, 0.045, M.polymer, 0, -0.08, 0.06, { rx: 0.3 }));
       mag = new THREE.Group();
       mag.position.set(0, -0.04, -0.07);
@@ -758,32 +970,89 @@
   };
 
   /* ================= 天空与环境光 ================= */
+  /** 天空配色预设：低空 / 中空 / 高空 / 日晕 / 地平线下 / 云层 / 日轮 */
+  G.SKY_PRESETS = {
+    day: {
+      low: [0.7, 0.81, 0.92], mid: [0.26, 0.5, 0.86], high: [0.08, 0.24, 0.58],
+      glow: [1.0, 0.8, 0.55], ground: [0.3, 0.44, 0.56],
+      cloudDark: [0.58, 0.65, 0.74], cloudLit: [1.25, 1.22, 1.18], cloud: 0.9,
+      disc: [1.0, 0.93, 0.8], discStrength: 40, env: 0.85,
+    },
+    dusk: {
+      low: [0.86, 0.68, 0.48], mid: [0.44, 0.5, 0.72], high: [0.1, 0.2, 0.5],
+      glow: [1.0, 0.66, 0.36], ground: [0.45, 0.38, 0.32],
+      cloudDark: [0.5, 0.42, 0.4], cloudLit: [1.25, 1.0, 0.78], cloud: 0.55,
+      disc: [1.0, 0.85, 0.62], discStrength: 26, env: 0.8,
+    },
+    night: {
+      low: [0.055, 0.075, 0.125], mid: [0.028, 0.045, 0.095], high: [0.008, 0.016, 0.05],
+      glow: [0.32, 0.4, 0.62], ground: [0.015, 0.025, 0.045],
+      cloudDark: [0.02, 0.03, 0.06], cloudLit: [0.08, 0.1, 0.16], cloud: 0.4,
+      disc: [0.88, 0.92, 1.0], discStrength: 10, env: 0.42,
+    },
+  };
+
+  /** 天空着色器共用的 uniform 声明（天空穹顶与海面反射共用） */
+  G.SKY_UNIFORMS_GLSL = [
+    'uniform vec3 uSkyLow;',
+    'uniform vec3 uSkyMid;',
+    'uniform vec3 uSkyHigh;',
+    'uniform vec3 uSkyGlow;',
+    'uniform vec3 uSkyGround;',
+  ].join('\n');
+
   /** 天空颜色函数（天空与海面反射共用） */
   G.SKY_GLSL = [
     'vec3 skyBase(vec3 d, vec3 sun) {',
     '  float t = clamp(d.y, 0.0, 1.0);',
-    '  vec3 c = mix(vec3(0.70, 0.81, 0.92), vec3(0.26, 0.50, 0.86), smoothstep(0.0, 0.28, t));',
-    '  c = mix(c, vec3(0.08, 0.24, 0.58), smoothstep(0.22, 0.95, t));',
+    '  vec3 c = mix(uSkyLow, uSkyMid, smoothstep(0.0, 0.28, t));',
+    '  c = mix(c, uSkyHigh, smoothstep(0.22, 0.95, t));',
     '  float s = max(dot(d, sun), 0.0);',
-    '  c += vec3(1.0, 0.80, 0.55) * (pow(s, 6.0) * 0.20 + pow(s, 48.0) * 0.55);',
-    '  return mix(c, vec3(0.30, 0.44, 0.56), smoothstep(0.0, -0.10, d.y));',
+    '  c += uSkyGlow * (pow(s, 6.0) * 0.20 + pow(s, 48.0) * 0.55);',
+    '  return mix(c, uSkyGround, smoothstep(0.0, -0.10, d.y));',
     '}',
   ].join('\n');
 
-  /** 天空穹顶：大气渐变 + 太阳 + 程序化云层 */
-  G.buildSky = function (sunDir) {
+  /** 由预设生成天空 uniform 值 */
+  G.skyUniforms = function (preset) {
+    const p = preset || G.SKY_PRESETS.day;
+    const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+    return {
+      uSkyLow: { value: v3(p.low) },
+      uSkyMid: { value: v3(p.mid) },
+      uSkyHigh: { value: v3(p.high) },
+      uSkyGlow: { value: v3(p.glow) },
+      uSkyGround: { value: v3(p.ground) },
+    };
+  };
+
+  /** 天空穹顶：大气渐变 + 太阳 / 月亮 + 程序化云层 */
+  G.buildSky = function (sunDir, preset) {
+    const p = preset || G.SKY_PRESETS.day;
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uSunDir: { value: sunDir.clone() },
         uTime: { value: 0 },
         uSunDisc: { value: 1 },
+        uDiscColor: { value: new THREE.Vector3(p.disc[0], p.disc[1], p.disc[2]) },
+        uDiscStrength: { value: p.discStrength },
+        uCloudDark: { value: new THREE.Vector3(p.cloudDark[0], p.cloudDark[1], p.cloudDark[2]) },
+        uCloudLit: { value: new THREE.Vector3(p.cloudLit[0], p.cloudLit[1], p.cloudLit[2]) },
+        uCloudAmt: { value: p.cloud },
+        ...G.skyUniforms(p),
       },
       vertexShader: ['varying vec3 vDir;', 'void main() {', '  vDir = position;', '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);', '}'].join('\n'),
       fragmentShader: [
         'uniform vec3 uSunDir;',
         'uniform float uTime;',
         'uniform float uSunDisc;',
+        'uniform vec3 uDiscColor;',
+        'uniform float uDiscStrength;',
+        'uniform vec3 uCloudDark;',
+        'uniform vec3 uCloudLit;',
+        'uniform float uCloudAmt;',
         'varying vec3 vDir;',
+        G.SKY_UNIFORMS_GLSL,
         G.SKY_GLSL,
         'float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }',
         'float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
@@ -792,15 +1061,15 @@
         'void main() {',
         '  vec3 d = normalize(vDir);',
         '  vec3 col = skyBase(d, uSunDir);',
-        '  if (d.y > 0.0) {',
+        '  if (d.y > 0.0 && uCloudAmt > 0.001) {',
         '    vec2 p = d.xz / (d.y + 0.12) * 1.3 + uTime * vec2(0.004, 0.0015);',
         '    float f = fbm(p);',
-        '    float cov = smoothstep(0.50, 0.80, f) * smoothstep(0.0, 0.16, d.y);',
+        '    float cov = smoothstep(0.50, 0.80, f) * smoothstep(0.0, 0.16, d.y) * uCloudAmt;',
         '    float lit = 0.8 + 0.5 * pow(max(dot(d, uSunDir), 0.0), 3.0);',
-        '    vec3 cc = mix(vec3(0.58, 0.65, 0.74), vec3(1.25, 1.22, 1.18), smoothstep(0.55, 0.95, f)) * lit;',
+        '    vec3 cc = mix(uCloudDark, uCloudLit, smoothstep(0.55, 0.95, f)) * lit;',
         '    col = mix(col, cc, cov * 0.9);',
         '  }',
-        '  col += uSunDisc * vec3(1.0, 0.93, 0.80) * smoothstep(0.99965, 0.99985, dot(d, uSunDir)) * 40.0;',
+        '  col += uSunDisc * uDiscColor * uDiscStrength * smoothstep(0.99965, 0.99985, dot(d, uSunDir));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}',
       ].join('\n'),
@@ -812,6 +1081,30 @@
     mesh.frustumCulled = false;
     mesh.renderOrder = -10;
     return mesh;
+  };
+
+  /** 集装箱几何：按真实尺寸缩放 UV，长边面重复贴图 */
+  G.containerGeo = function (len, axis, ch, cw) {
+    ch = ch || 2.6;
+    cw = cw || 2.5;
+    const w = axis === 'x' ? len : cw;
+    const d = axis === 'x' ? cw : len;
+    const g = new THREE.BoxGeometry(w, ch, d);
+    const uv = g.attributes.uv;
+    const scale = (f, su, sv) => {
+      for (let i = 0; i < 4; i++) {
+        const k = f * 4 + i;
+        uv.setXY(k, uv.getX(k) * su, uv.getY(k) * sv);
+      }
+    };
+    // 面顺序：+x, -x, +y, -y, +z, -z
+    const longF = axis === 'x' ? [4, 5] : [0, 1];
+    const shortF = axis === 'x' ? [0, 1] : [4, 5];
+    longF.forEach((f) => scale(f, len / 6, 1));
+    shortF.forEach((f) => scale(f, 1, 1));
+    scale(2, axis === 'x' ? len / 6 : 1, axis === 'x' ? 1 : len / 6);
+    scale(3, axis === 'x' ? len / 6 : 1, axis === 'x' ? 1 : len / 6);
+    return g;
   };
 
   /** 用天空生成 PMREM 环境贴图（IBL），不含太阳圆盘以避免高光噪点 */

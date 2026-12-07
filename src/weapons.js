@@ -19,7 +19,8 @@
 
   function Weapons(game) {
     this.game = game;
-    this.bags = FPS.LOADOUTS.map((l) => ({ def: FPS.WEAPONS[l.primary], tag: l.tag, ammo: 0, reserve: 0 }));
+    this.bags = [];
+    this.models = {};
 
     this.vmScene = new THREE.Scene();
     this.vmCamera = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
@@ -29,13 +30,6 @@
 
     this.root = new THREE.Group();
     this.vmScene.add(this.root);
-    this.models = {};
-    this.bags.forEach((b) => {
-      const m = buildViewModel(b.def.id);
-      m.group.visible = false;
-      this.root.add(m.group);
-      this.models[b.def.id] = m;
-    });
 
     // 枪口火光：两片交叉的纵向面 + 一片正对镜头
     const flashMat = new THREE.MeshBasicMaterial({
@@ -58,8 +52,33 @@
     this.flash.add(f1, f2, f3);
     this.flash.visible = false;
 
+    this.applyBag();
     this.reset();
   }
+
+  /** 按当前存档重建背包槽位（槽位号 = 数字键 1–5） */
+  Weapons.prototype.applyBag = function () {
+    const ids = FPS.Store.bag();
+    this.bags = [];
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (!id || !FPS.WEAPONS[id]) continue;
+      this.bags.push({ def: FPS.WEAPONS[id], slot: i, ammo: FPS.WEAPONS[id].magSize, reserve: FPS.WEAPONS[id].reserve });
+      this._ensureModel(id);
+    }
+    if (this.cur >= this.bags.length) this.cur = 0;
+    if (this.last >= this.bags.length) this.last = 0;
+  };
+
+  /** 枪模按需创建并缓存，避免为未装备的武器白白生成网格 */
+  Weapons.prototype._ensureModel = function (id) {
+    if (this.models[id]) return this.models[id];
+    const m = buildViewModel(id);
+    m.group.visible = false;
+    this.root.add(m.group);
+    this.models[id] = m;
+    return m;
+  };
 
   Weapons.prototype.reset = function () {
     this.bags.forEach((b) => {
@@ -67,7 +86,7 @@
       b.reserve = b.def.reserve;
     });
     this.cur = 0;
-    this.last = 1;
+    this.last = 0;
     this.pending = -1;
     this.switchT = -1;
     this.reloadT = -1;
@@ -96,6 +115,7 @@
 
   Weapons.prototype._showModel = function () {
     const id = this.def.id;
+    this._ensureModel(id);
     for (const k in this.models) this.models[k].group.visible = k === id;
     this.models[id].group.add(this.flash);
     this.flash.position.copy(this.models[id].muzzle);
@@ -108,9 +128,9 @@
   });
 
   Weapons.prototype.selectBag = function (i) {
+    if (i < 0 || i >= this.bags.length) return;
     if (i === this.cur && this.pending < 0) return;
     if (i === this.pending) return;
-    if (i < 0 || i >= this.bags.length) return;
     this.pending = i;
     if (this.switchT < 0) this.switchT = 0;
     this.reloadT = -1;
@@ -119,7 +139,18 @@
     FPS.Audio.play('switch', 0.8);
   };
 
+  /** 按槽位号（0 起）切换武器，对应数字键 1–5 */
+  Weapons.prototype.selectSlot = function (slot) {
+    for (let i = 0; i < this.bags.length; i++) {
+      if (this.bags[i].slot === slot) {
+        this.selectBag(i);
+        return;
+      }
+    }
+  };
+
   Weapons.prototype.nextBag = function (dir) {
+    if (!this.bags.length) return;
     const base = this.pending >= 0 ? this.pending : this.cur;
     this.selectBag((base + dir + this.bags.length) % this.bags.length);
   };
@@ -145,10 +176,11 @@
     const p = this.game.player;
     const d = this.def;
     const move = Math.min(1, Math.hypot(p.vel.x, p.vel.z) / FPS.PLAYER.speed);
+    const crouchMul = U.lerp(1, FPS.PLAYER.crouchSpread, p.crouch || 0);
     if (this.scopeT > 0.9 && d.scope) {
-      return d.scope.spread + this.bloom + move * 0.6 + (p.onGround ? 0 : d.scope.spread * 20);
+      return (d.scope.spread + this.bloom + move * 0.6 + (p.onGround ? 0 : d.scope.spread * 20)) * crouchMul;
     }
-    return d.spreadBase + d.spreadMove * move + (p.onGround ? 0 : d.spreadAir) + this.bloom;
+    return (d.spreadBase + d.spreadMove * move + (p.onGround ? 0 : d.spreadAir) + this.bloom) * crouchMul;
   };
 
   Weapons.prototype.fire = function () {
@@ -156,17 +188,21 @@
     const p = g.player;
     const b = this.bag;
     const d = b.def;
+    if (b.ammo <= 0) return;
     b.ammo--;
     this.cooldown = 60 / d.rpm;
     p.spawnProtect = 0;
     p.lastShotTime = g.time;
 
-    // 弹道方向：在当前视角（含后坐偏移）基础上叠加扩散
+    // 弹道方向：在当前视角（含后坐偏移）基础上叠加扩散；霰弹枪一次发射多枚弹丸
     const cam = g.camera;
-    const spread = Math.tan(this.spreadDeg() * DEG) * Math.sqrt(Math.random());
-    const ang = Math.random() * Math.PI * 2;
-    _dir.set(Math.cos(ang) * spread, Math.sin(ang) * spread, -1).normalize().applyQuaternion(cam.quaternion);
-    g.fireBullet(p, cam.position.x, cam.position.y, cam.position.z, _dir.x, _dir.y, _dir.z, d);
+    const pellets = d.pellets || 1;
+    for (let i = 0; i < pellets; i++) {
+      const spread = Math.tan(this.spreadDeg() * DEG) * Math.sqrt(Math.random());
+      const ang = Math.random() * Math.PI * 2;
+      _dir.set(Math.cos(ang) * spread, Math.sin(ang) * spread, -1).normalize().applyQuaternion(cam.quaternion);
+      g.fireBullet(p, cam.position.x, cam.position.y, cam.position.z, _dir.x, _dir.y, _dir.z, d);
+    }
 
     // 后坐力：镜头目标偏移 + 枪模回弹
     const pat = 1 + Math.min(this.shotIndex, 8) * 0.07;
@@ -193,8 +229,8 @@
     FPS.Effects.shake(d.shake);
     g.fovPunch = Math.min(3.5, g.fovPunch + d.fovPunch);
 
-    if (d.scope) {
-      this.boltT = 0.32;
+    if (d.boltTime) {
+      this.boltT = d.boltTime;
       this.scoped = false; // 拉栓期间自动退镜，拉栓结束后若仍按住右键则恢复
       this.scopeResume = true;
     }
@@ -337,7 +373,7 @@
 
     this.root.position.set(
       BASE_POS.x + bobX + this.swayX,
-      BASE_POS.y + bobY + this.swayY - drop,
+      BASE_POS.y + bobY + this.swayY - drop - (p.crouch || 0) * 0.1,
       BASE_POS.z + this.kickZ
     );
     this.root.rotation.set(this.kickRot + tilt - this.swayY * 1.5, this.swayX * 2, roll - this.swayX * 2);
