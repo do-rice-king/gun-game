@@ -12,10 +12,14 @@
 
   function Bot(game, team, name) {
     FPS.Combatant.call(this, game, team, name, false);
-    this.model = new FPS.CharacterModel(team, name, team === FPS.TEAM_BLUE);
+    // 个人竞技里所有 AI 都是敌人，不显示友方名牌
+    const ffa = !!(game.mode && game.mode.ffa);
+    this.model = new FPS.CharacterModel(team, name, !ffa && team === FPS.TEAM_BLUE);
     game.scene.add(this.model.root);
     this.cooldown = 0;
     this.reloadT = -1;
+    this.bombTask = null; // 'plant' | 'defuse'
+    this.taskProgress = 0;
     this.resetBrain();
   }
   Bot.prototype = Object.create(FPS.Combatant.prototype);
@@ -108,7 +112,7 @@
     let heardD = 45;
     for (let i = 0; i < g.combatants.length; i++) {
       const c = g.combatants[i];
-      if (!c.alive || c.team === this.team) continue;
+      if (!c.alive || !g.hostile(c, this)) continue;
       const dx = c.pos.x - ex;
       const dz = c.pos.z - ez;
       const d = Math.hypot(dx, dz);
@@ -205,6 +209,34 @@
     }
     const ai = this.weapon.ai;
 
+    // 爆破模式：优先执行炸弹任务（进攻方安放 / 防守方拆包）
+    if (this.bombTask === 'plant' && g.bomb && !g.bomb.planted) {
+      const site = g.bomb.site;
+      const d = U.dist2D(this.pos.x, this.pos.z, site.x, site.z);
+      if (d > g.bomb.rules.siteRadius) {
+        this.navigate(site.x, site.z, dt);
+        this.taskProgress = 0;
+      } else {
+        this.path = null;
+        this.taskProgress += dt;
+        if (this.taskProgress >= g.bomb.rules.plantTime) g.plantBomb(this);
+      }
+      return;
+    }
+    if (this.bombTask === 'defuse' && g.bomb && g.bomb.planted) {
+      const bp = g.bomb.plantPos;
+      const d = U.dist2D(this.pos.x, this.pos.z, bp.x, bp.z);
+      if (d > 1.8) {
+        this.navigate(bp.x, bp.z, dt);
+        this.taskProgress = 0;
+      } else {
+        this.path = null;
+        this.taskProgress += dt;
+        if (this.taskProgress >= g.bomb.rules.defuseTime) g.defuseBomb(this);
+      }
+      return;
+    }
+
     if (this.targetVisible && this.target) {
       const t = this.target;
       const dx = t.pos.x - this.pos.x;
@@ -248,7 +280,7 @@
         let n = 0;
         for (let i = 0; i < g.combatants.length; i++) {
           const c = g.combatants[i];
-          if (c.alive && c.team !== this.team && Math.random() * ++n < 1) pick = c;
+          if (c.alive && g.hostile(c, this) && Math.random() * ++n < 1) pick = c;
         }
         if (pick) this.setPath(pick.pos.x + U.rand(-4, 4), pick.pos.z + U.rand(-4, 4));
       }

@@ -22,9 +22,9 @@
   H.init = function (g) {
     game = g;
     [
-      'hud', 'scoreBlue', 'scoreRed', 'matchTarget', 'matchTimer', 'radar', 'killfeed', 'crosshair',
+      'hud', 'scoreBlue', 'scoreRed', 'nameBlue', 'nameRed', 'matchTarget', 'matchTimer', 'radar', 'killfeed', 'crosshair',
       'hitmarker', 'scope', 'dmgVignette', 'dmgDir', 'floaters', 'killPopup', 'healthBox', 'healthNum',
-      'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'invuln', 'invulnText',
+      'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'invuln', 'invulnText', 'prompt',
     ].forEach((id) => (els[id] = $(id)));
     radarCtx = els.radar.getContext('2d');
 
@@ -63,11 +63,9 @@
   };
 
   H.reset = function (cfg) {
-    cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = null;
+    cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = cache.target = cache.bombOn = null;
     const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
-    const timeLabel = opt ? opt.label : Math.round(cfg.timeLimit / 60) + ' 分钟';
-    els.matchTarget.textContent =
-      (cfg.mode === 'combat' ? '竞技模式' : '目标 ' + cfg.killTarget) + ' · ' + timeLabel;
+    H.timeLabel = opt ? opt.label : Math.round(cfg.timeLimit / 60) + ' 分钟';
     H.buildBags();
     els.killfeed.innerHTML = '';
     feed.length = 0;
@@ -82,7 +80,56 @@
     els.killPopup.className = '';
     els.respawn.classList.add('hidden');
     els.banner.className = '';
+    els.prompt.classList.remove('show');
+    els.matchTimer.classList.remove('danger');
     H.vignette = 0;
+  };
+
+  /** 按模式计算比分板内容：{ l, r, ln, rn } */
+  function scoreView(g) {
+    const mode = g.mode;
+    const p = g.player;
+    if (!mode) return { l: g.score[0], r: g.score[1], ln: '蓝队', rn: '红队' };
+    if (mode.ffa) {
+      // 个人竞技：左侧是玩家击杀，右侧是当前榜首
+      let lead = p;
+      for (let i = 0; i < g.combatants.length; i++) {
+        const c = g.combatants[i];
+        if (c.kills > lead.kills) lead = c;
+      }
+      return { l: p.kills, r: lead.kills, ln: '你', rn: lead === p ? '榜首' : lead.name };
+    }
+    if (mode.waves) return { l: g.wave || 0, r: p ? p.kills : 0, ln: '波次', rn: '击杀' };
+    if (mode.bomb) {
+      const b = g.bomb || { score: [0, 0] };
+      return { l: b.score[0], r: b.score[1], ln: '进攻', rn: '防守' };
+    }
+    return { l: g.score[0], r: g.score[1], ln: '蓝队', rn: '红队' };
+  }
+
+  /** 顶部中间的模式说明 */
+  function modeInfo(g) {
+    const mode = g.mode;
+    if (!mode) return '';
+    const m = FPS.MODES.find((x) => x.id === mode.id);
+    const label = m ? m.label : '';
+    if (mode.waves) return label + ' · 第 ' + (g.wave || 0) + ' 波';
+    if (mode.bomb) return label + ' · 第 ' + ((g.bomb && g.bomb.round) || 1) + ' 回合';
+    return label + ' · ' + (H.timeLabel || '');
+  }
+
+  /** 上下文提示（安放/拆除 C4 等） */
+  H.prompt = function (text, danger) {
+    const el = els.prompt;
+    if (!text) {
+      el.classList.remove('show');
+      el.classList.remove('danger');
+      if (el.textContent) el.textContent = ''; // 同时清空文案，避免切模式后残留上一模式的提示
+      return;
+    }
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle('danger', !!danger);
+    el.classList.add('show');
   };
 
   /* ---------- 即时反馈 ---------- */
@@ -199,17 +246,39 @@
       }
     }
 
-    // 比分与时间
-    const sk = game.score[0] + ':' + game.score[1];
+    // 比分与时间（按模式切换）
+    const sv = scoreView(game);
+    const sk = sv.l + ':' + sv.r + ':' + sv.ln + ':' + sv.rn;
     if (sk !== cache.score) {
       cache.score = sk;
-      els.scoreBlue.textContent = game.score[0];
-      els.scoreRed.textContent = game.score[1];
+      els.scoreBlue.textContent = sv.l;
+      els.scoreRed.textContent = sv.r;
+      els.nameBlue.textContent = sv.ln;
+      els.nameRed.textContent = sv.rn;
     }
-    const tt = FPS.U.fmtTime(game.timeLeft);
+    const mi = modeInfo(game);
+    if (mi !== cache.target) {
+      cache.target = mi;
+      els.matchTarget.textContent = mi;
+    }
+    const bombOn = !!(game.mode && game.mode.bomb && game.bomb && game.bomb.planted);
+    const bombState = game.mode && game.mode.bomb && game.bomb ? game.bomb : null;
+    // 回合休整期显示休整倒计时，其余时间显示回合倒计时
+    const tsec = bombOn
+      ? bombState.bombTimer
+      : bombState
+      ? bombState.phase === 'intermission'
+        ? bombState.inter
+        : bombState.timer
+      : game.timeLeft;
+    const tt = FPS.U.fmtTime(tsec);
     if (tt !== cache.timer) {
       cache.timer = tt;
       els.matchTimer.textContent = tt;
+    }
+    if (cache.bombOn !== bombOn) {
+      cache.bombOn = bombOn;
+      els.matchTimer.classList.toggle('danger', bombOn);
     }
 
     // 复活无敌倒计时
@@ -311,10 +380,12 @@
     // 角色
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const now = game.time;
+    const ffa = !!(game.mode && game.mode.ffa);
     for (let i = 0; i < game.combatants.length; i++) {
       const o = game.combatants[i];
       if (!o.alive || o === p) continue;
-      let show = o.team === p.team;
+      // 个人竞技里所有人都是敌人，雷达直接全显示
+      let show = ffa ? true : o.team === p.team;
       if (!show) show = now - o.lastShotTime < 2;
       if (!show) {
         for (let j = 0; j < game.bots.length; j++) {
@@ -359,11 +430,18 @@
   }
 
   /* ---------- 结算 ---------- */
-  H.showEnd = function (winner, score, list, coins) {
+  H.showEnd = function (winner, score, list, coins, opt) {
+    opt = opt || {};
     const title = $('endTitle');
-    title.textContent = winner === 0 ? '胜利' : winner === 1 ? '失败' : '平局';
-    title.className = winner === 0 ? 'win' : winner === 1 ? 'lose' : 'draw';
-    $('endScore').innerHTML = '<span class="b">' + score[0] + '</span><i>:</i><span class="r">' + score[1] + '</span>';
+    if (opt.title) {
+      title.textContent = opt.title;
+      title.className = opt.cls || 'draw';
+    } else {
+      title.textContent = winner === 0 ? '胜利' : winner === 1 ? '失败' : '平局';
+      title.className = winner === 0 ? 'win' : winner === 1 ? 'lose' : 'draw';
+    }
+    $('endScore').innerHTML =
+      opt.scoreHtml || '<span class="b">' + score[0] + '</span><i>:</i><span class="r">' + score[1] + '</span>';
     const rows = list
       .slice()
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)

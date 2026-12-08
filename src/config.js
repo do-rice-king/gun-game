@@ -206,8 +206,8 @@
   /** 背包槽位数量（对应数字键 1–5） */
   FPS.BAG_SLOTS = 5;
 
-  /** 金币：击杀 / 爆头击杀 / 胜负结算，start 为新存档初始金币 */
-  FPS.ECONOMY = { start: 600, kill: 10, headshot: 5, win: 60, draw: 30, lose: 20 };
+  /** 金币：击杀 / 爆头击杀 / 胜负结算 / 生存波次，start 为新存档初始金币 */
+  FPS.ECONOMY = { start: 600, kill: 10, headshot: 5, win: 60, draw: 30, lose: 20, wave: 15 };
 
   /** 可选对局时长（秒） */
   FPS.TIME_OPTIONS = [
@@ -223,11 +223,44 @@
     spawnProtect: 2,
   };
 
-  /** 对局模式：respawn 为团队竞技（阵亡可复活），combat 为竞技模式（阵亡不复活） */
+  /**
+   * 对局模式（参考 CF 的模式划分）：
+   * respawn  团队竞技：阵亡复活，时间到按队伍比分判定
+   * combat   竞技模式：阵亡不复活，歼灭一方即获胜
+   * ffa      个人竞技：各自为战，时间到按个人击杀排名
+   * survival 生存模式：独自面对一波波敌人，阵亡即结束
+   * bomb     爆破模式：进攻方安放 C4，防守方阻止引爆，先胜 N 回合者获胜
+   */
   FPS.MODES = [
-    { id: 'respawn', label: '团队竞技', desc: '阵亡后按复活时间重生' },
+    { id: 'respawn', label: '团队竞技', desc: '阵亡后按复活时间重生，时间到按队伍比分判定' },
     { id: 'combat', label: '竞技模式', desc: '阵亡后不复活，歼灭一方即获胜' },
+    { id: 'ffa', label: '个人竞技', desc: '各自为战互相击杀，时间到按击杀数排名' },
+    { id: 'survival', label: '生存模式', desc: '独自面对一波波敌人，撑过更多波次' },
+    { id: 'bomb', label: '爆破模式', desc: '进攻方安放 C4，防守方拆除，先胜 5 回合者获胜' },
   ];
+
+  /** 各模式的专属参数 */
+  FPS.MODE_RULES = {
+    respawn: {},
+    combat: {},
+    ffa: {},
+    survival: {
+      firstWave: 3, // 首波敌人数量
+      perWave: 1, // 每波递增数量
+      maxWave: 8, // 同屏敌人上限
+      breakTime: 4, // 波次之间的休整时间
+    },
+    bomb: {
+      roundTime: 100, // 单回合时间（秒）
+      bombTime: 40, // C4 引爆倒计时
+      plantTime: 3, // 玩家安放 C4 所需时间
+      defuseTime: 5, // 防守方拆除 C4 所需时间
+      roundsToWin: 5, // 先胜回合数
+      intermission: 4, // 回合之间的休整时间
+      siteRadius: 3.2, // 安放点半径
+      autoPlantDelay: 6, // 玩家阵亡后队友代为安放的延迟
+    },
+  };
 
   /** 可选复活时间（秒） */
   FPS.RESPAWN_OPTIONS = [
@@ -240,7 +273,6 @@
   FPS.DEFAULTS = {
     blue: 5,
     red: 5,
-    killTarget: 20,
     difficulty: 'normal',
     quality: 'ultra',
     timeLimit: 300,

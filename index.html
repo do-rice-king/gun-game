@@ -146,6 +146,15 @@
       padding: 10px 24px; font-size: 22px; font-weight: 700;
       background: rgba(10, 18, 28, .72); border-radius: 4px;
     }
+    #prompt {
+      position: absolute; left: 50%; top: 56%; transform: translateX(-50%); white-space: nowrap;
+      padding: 7px 16px; font-size: 16px; font-weight: 700; letter-spacing: 1px;
+      color: #ffd166; background: rgba(10, 18, 28, .7); border: 1px solid rgba(255, 209, 102, .35);
+      border-radius: 4px; opacity: 0; transition: opacity .12s;
+    }
+    #prompt.show { opacity: 1; }
+    #prompt.danger { color: #ff5a48; border-color: rgba(255, 90, 72, .4); }
+    #matchTimer.danger { color: #ff5a48; }
     #banner {
       position: absolute; left: 50%; top: 24%; transform: translateX(-50%); opacity: 0; white-space: nowrap;
       font-size: 34px; font-weight: 800; letter-spacing: 6px; text-shadow: 0 2px 10px rgba(0, 0, 0, .6);
@@ -275,9 +284,9 @@
   <!-- 战斗 HUD -->
   <div id="hud" class="hidden">
     <div id="scorebar">
-      <div class="team blue"><span class="tname">蓝队</span><span class="num" id="scoreBlue">0</span></div>
-      <div class="mid"><div id="matchTarget">目标 20</div><div id="matchTimer">05:00</div></div>
-      <div class="team red"><span class="num" id="scoreRed">0</span><span class="tname">红队</span></div>
+      <div class="team blue"><span class="tname" id="nameBlue">蓝队</span><span class="num" id="scoreBlue">0</span></div>
+      <div class="mid"><div id="matchTarget">对局</div><div id="matchTimer">05:00</div></div>
+      <div class="team red"><span class="num" id="scoreRed">0</span><span class="tname" id="nameRed">红队</span></div>
     </div>
     <canvas id="radar" width="170" height="170"></canvas>
     <div id="killfeed"></div>
@@ -291,6 +300,7 @@
     <div id="killPopup"></div>
     <div id="banner"></div>
     <div id="respawn" class="hidden"></div>
+    <div id="prompt"></div>
     <div id="healthBox">
       <div class="label">生命</div>
       <div id="healthNum">100</div>
@@ -321,7 +331,7 @@
         <div class="hint" id="mapDesc">货轮甲板 · 集装箱纵横</div>
       </div>
 
-      <div class="section">
+      <div class="section" id="timeRow">
         <h3>对局时长（时间到按比分判定）</h3>
         <div class="row">
           <button class="chip" data-time="180">3 分钟</button>
@@ -336,6 +346,9 @@
         <div class="row">
           <button class="chip" data-mode="respawn">团队竞技</button>
           <button class="chip" data-mode="combat">竞技模式</button>
+          <button class="chip" data-mode="ffa">个人竞技</button>
+          <button class="chip" data-mode="survival">生存模式</button>
+          <button class="chip" data-mode="bomb">爆破模式</button>
         </div>
         <div class="hint" id="modeDesc">阵亡后按复活时间重生</div>
       </div>
@@ -350,7 +363,7 @@
         </div>
       </div>
 
-      <div class="section">
+      <div class="section" id="peopleRow">
         <h3>双方人数（总人数上限 10）</h3>
         <div class="row">
           <div class="stepper">
@@ -371,16 +384,6 @@
           <button class="chip" data-blue="1" data-red="5">1 v 5</button>
           <button class="chip" data-blue="5" data-red="1">5 v 1</button>
           <button class="chip" data-blue="5" data-red="5">5 v 5</button>
-        </div>
-      </div>
-
-      <div class="section">
-        <h3>获胜击杀数</h3>
-        <div class="row">
-          <button class="chip" data-kill="10">10</button>
-          <button class="chip" data-kill="20">20</button>
-          <button class="chip" data-kill="30">30</button>
-          <button class="chip" data-kill="50">50</button>
         </div>
       </div>
 
@@ -408,7 +411,7 @@
 
       <div class="keys">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 狙击开镜<br />
-        <kbd>1</kbd>–<kbd>5</kbd> 切换背包槽位　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>Esc</kbd> 暂停
+        <kbd>1</kbd>–<kbd>5</kbd> 切换背包槽位　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>E</kbd> 安放/拆除 C4　<kbd>Esc</kbd> 暂停
       </div>
     </div>
   </div>

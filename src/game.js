@@ -38,6 +38,28 @@
   G.headshots = 0;
   G.earned = 0;
 
+  /* ---------- 模式 ---------- */
+  /** 当前模式的能力开关，由 cfg.mode 决定 */
+  let MODE = resolveMode();
+  function resolveMode() {
+    const id = cfg.mode;
+    return {
+      id: id,
+      teams: id !== 'ffa', // 是否有敌我阵营
+      respawn: id === 'respawn' || id === 'ffa', // 阵亡后是否复活
+      ffa: id === 'ffa', // 个人竞技：各自为战
+      waves: id === 'survival', // 生存模式：波次敌人
+      bomb: id === 'bomb', // 爆破模式：回合制 C4
+      wipeEnds: id === 'combat', // 一方全灭即分胜负
+      rules: FPS.MODE_RULES[id] || {},
+    };
+  }
+  /** 两人之间是否互为敌人 */
+  G.hostile = function (a, b) {
+    if (!a || !b || a === b) return false;
+    return MODE.ffa ? true : a.team !== b.team;
+  };
+
   /* ---------- 画质与后期 ---------- */
   /** pr 为像素比上限，shadow 为阴影贴图边长，gtao 为环境光遮蔽分辨率比例（0 为关闭） */
   const TIERS = {
@@ -314,6 +336,8 @@
 
   /* ---------- 开始界面 ---------- */
   function renderMenu() {
+    MODE = resolveMode();
+    G.mode = MODE; // 与本地 MODE 保持同一份引用，避免菜单切模式后 HUD 读到旧值
     $('blueVal').textContent = cfg.blue;
     $('redVal').textContent = cfg.red;
     $('totalVal').textContent = cfg.blue + cfg.red + ' / ' + R.maxTotal;
@@ -321,9 +345,6 @@
     $('redPlus').disabled = cfg.blue + cfg.red >= R.maxTotal;
     document.querySelectorAll('[data-blue]').forEach((el) => {
       el.classList.toggle('active', +el.dataset.blue === cfg.blue && +el.dataset.red === cfg.red);
-    });
-    document.querySelectorAll('[data-kill]').forEach((el) => {
-      el.classList.toggle('active', +el.dataset.kill === cfg.killTarget);
     });
     document.querySelectorAll('[data-diff]').forEach((el) => {
       el.classList.toggle('active', el.dataset.diff === cfg.difficulty);
@@ -343,8 +364,13 @@
     document.querySelectorAll('[data-respawn]').forEach((el) => {
       el.classList.toggle('active', +el.dataset.respawn === cfg.respawnDelay);
     });
+    // 按模式隐藏不适用的选项
     const rs = $('respawnRow');
-    if (rs) rs.classList.toggle('disabled', cfg.mode === 'combat');
+    if (rs) rs.classList.toggle('disabled', !MODE.respawn);
+    const tr = $('timeRow');
+    if (tr) tr.classList.toggle('disabled', MODE.bomb);
+    const pr = $('peopleRow');
+    if (pr) pr.classList.toggle('disabled', MODE.waves);
     const md = $('modeDesc');
     if (md) {
       const m = FPS.MODES.find((x) => x.id === cfg.mode);
@@ -434,12 +460,6 @@
         renderMenu();
       })
     );
-    document.querySelectorAll('[data-kill]').forEach((el) =>
-      click(el, () => {
-        cfg.killTarget = +el.dataset.kill;
-        renderMenu();
-      })
-    );
     document.querySelectorAll('[data-diff]').forEach((el) =>
       click(el, () => {
         cfg.difficulty = el.dataset.diff;
@@ -474,7 +494,7 @@
     );
     document.querySelectorAll('[data-respawn]').forEach((el) =>
       click(el, () => {
-        if (cfg.mode === 'combat') return;
+        if (!MODE.respawn) return;
         cfg.respawnDelay = +el.dataset.respawn;
         renderMenu();
       })
@@ -657,6 +677,7 @@
 
   /* ---------- 对局生命周期 ---------- */
   function clearBots() {
+    teardownBomb();
     G.bots.forEach((b) => G.scene.remove(b.model.root));
     G.bots = [];
     G.combatants = [];
@@ -669,8 +690,8 @@
     G.combatants.push(b);
   }
 
-  function spawn(c) {
-    const pts = G.map.spawns[c.team];
+  function spawn(c, at) {
+    const pts = at ? [at] : MODE.ffa ? G.map.spawns[0].concat(G.map.spawns[1]) : G.map.spawns[c.team];
     let best = pts[0];
     let bestScore = -Infinity;
     for (let i = 0; i < pts.length; i++) {
@@ -681,7 +702,7 @@
         if (o === c || !o.alive) continue;
         const d = U.dist2D(p.x, p.z, o.pos.x, o.pos.z);
         if (d < 1.3) s -= 100;
-        if (o.team !== c.team) s += Math.min(d, 20) * 0.2;
+        if (G.hostile(o, c)) s += Math.min(d, 20) * 0.2;
       }
       if (s > bestScore) {
         bestScore = s;
@@ -710,11 +731,22 @@
   function startMatch() {
     FPS.Audio.init();
     FPS.Audio.play('start', 0.9);
+    MODE = resolveMode();
+    G.mode = MODE;
     clearBots();
     G.player = new FPS.Player(G);
     G.combatants.push(G.player);
-    for (let i = 0; i < cfg.blue - 1; i++) addBot(0, i);
-    for (let i = 0; i < cfg.red; i++) addBot(1, i);
+    if (MODE.waves) {
+      // 生存模式：玩家独自作战，敌人由波次系统投放
+      G.player.team = FPS.TEAM_BLUE;
+    } else if (MODE.ffa) {
+      // 个人竞技：所有 AI 与玩家互为敌人，阵营只用于外观配色
+      const total = cfg.blue - 1 + cfg.red;
+      for (let i = 0; i < total; i++) addBot(i % 2, i);
+    } else {
+      for (let i = 0; i < cfg.blue - 1; i++) addBot(0, i);
+      for (let i = 0; i < cfg.red; i++) addBot(1, i);
+    }
 
     G.diff = FPS.DIFFICULTY[cfg.difficulty];
     G.score = [0, 0];
@@ -722,10 +754,22 @@
     G.timeLeft = cfg.timeLimit;
     G.headshots = 0;
     G.earned = 0;
+    G.deathEndT = 0;
     G.weapons.applyBag();
     G.fov = P.fov;
     G.fovPunch = 0;
     for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
+
+    // 生存模式：波次状态
+    if (MODE.waves) {
+      G.wave = 0;
+      G.wavesCleared = 0;
+      G.waveActive = false;
+      G.waveBreak = 3;
+      G.botSeq = 0;
+    }
+    // 爆破模式：回合状态与场景道具
+    if (MODE.bomb) setupBomb();
 
     E.clear();
     FPS.HUD.reset(cfg);
@@ -736,8 +780,309 @@
     resetInput();
     state = 'playing';
     last = performance.now();
-    FPS.HUD.banner('战斗开始', '', 1.6);
+    FPS.HUD.banner(MODE.bomb ? '第 1 回合 · 进攻方安放 C4' : '战斗开始', '', 1.6);
     requestLock();
+  }
+
+  /* ---------- 生存模式：波次推进 ---------- */
+  /** 在出生点附近找一个不会卡进障碍物的位置（保留朝向，避免 yaw 变成 undefined） */
+  function freeSpot(x, z, yaw) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const r = i === 0 ? 0 : 2.2;
+      const px = x + Math.cos(a) * r;
+      const pz = z + Math.sin(a) * r;
+      if (FPS.Nav.isFree(G.grid, px, pz)) return { x: px, z: pz, yaw: yaw || 0 };
+    }
+    return { x: x, z: z, yaw: yaw || 0 };
+  }
+
+  function spawnWave() {
+    const rules = MODE.rules;
+    G.wave++;
+    const count = Math.min(rules.maxWave, rules.firstWave + (G.wave - 1) * rules.perWave);
+    const sp = G.map.spawns[FPS.TEAM_RED] || [];
+    const p = G.player;
+    // 优先选离玩家最远的出生点
+    const sorted = sp.slice().sort((a, b) => U.dist2D(b.x, b.z, p.pos.x, p.pos.z) - U.dist2D(a.x, a.z, p.pos.x, p.pos.z));
+    for (let i = 0; i < count; i++) {
+      const at = sorted[i % Math.max(1, sorted.length)];
+      addBot(FPS.TEAM_RED, G.botSeq++);
+      spawn(G.bots[G.bots.length - 1], freeSpot(at.x, at.z, at.yaw));
+    }
+    G.waveActive = true;
+    FPS.HUD.banner('第 ' + G.wave + ' 波来袭', 'danger', 2);
+    FPS.Audio.play('spawn', 0.9);
+  }
+
+  function updateWaves(dt) {
+    const rules = MODE.rules;
+    if (!G.waveActive) {
+      G.waveBreak -= dt;
+      if (G.waveBreak <= 0) spawnWave();
+      return;
+    }
+    let alive = 0;
+    for (let i = 0; i < G.bots.length; i++) if (G.bots[i].alive) alive++;
+    if (alive === 0) {
+      G.waveActive = false;
+      G.wavesCleared = G.wave;
+      G.waveBreak = rules.breakTime;
+      clearFallenBots();
+      FPS.HUD.banner('第 ' + G.wave + ' 波肃清', 'good', 2);
+      FPS.Audio.play('start', 0.8);
+    }
+  }
+
+  /** 清掉上一波阵亡的 Bot：避免模型与角色列表无限累积（雷达、计分板与性能都受影响） */
+  function clearFallenBots() {
+    for (let i = G.bots.length - 1; i >= 0; i--) {
+      const b = G.bots[i];
+      if (b.alive) continue;
+      G.scene.remove(b.model.root);
+      G.bots.splice(i, 1);
+      const ci = G.combatants.indexOf(b);
+      if (ci >= 0) G.combatants.splice(ci, 1);
+    }
+  }
+
+  /* ---------- 爆破模式：C4 回合 ---------- */
+  let siteMarker = null;
+  let c4Prop = null;
+
+  function setupBomb() {
+    const rules = MODE.rules;
+    // 玩家固定为蓝队进攻方，红队防守；安放点放在防守方一侧、离地图中心最远的可通行位置
+    const sp = G.map.spawns[FPS.TEAM_RED] || [];
+    const b = G.map.bounds;
+    const cx = (b.x0 + b.x1) / 2;
+    const cz = (b.z0 + b.z1) / 2;
+    let pick = sp[0] || { x: cx, z: cz };
+    let far = -1;
+    for (let i = 0; i < sp.length; i++) {
+      const d = Math.hypot(sp[i].x - cx, sp[i].z - cz);
+      if (d > far) {
+        far = d;
+        pick = sp[i];
+      }
+    }
+    const dx = cx - pick.x;
+    const dz = cz - pick.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const site = freeSpot(pick.x + (dx / len) * 2.6, pick.z + (dz / len) * 2.6);
+    G.bomb = {
+      round: 1,
+      score: [0, 0], // [进攻方回合数, 防守方回合数]
+      phase: 'live',
+      timer: rules.roundTime,
+      bombTimer: rules.bombTime,
+      planted: false,
+      plantProg: 0,
+      playerDeadT: 0,
+      plantPos: null,
+      site: site,
+      rules: rules,
+    };
+    siteMarker = FPS.Gfx.buildSiteMarker(rules.siteRadius);
+    siteMarker.group.position.set(site.x, 0, site.z);
+    G.scene.add(siteMarker.group);
+  }
+
+  function teardownBomb() {
+    if (siteMarker) {
+      G.scene.remove(siteMarker.group);
+      siteMarker = null;
+    }
+    if (c4Prop) {
+      G.scene.remove(c4Prop.group);
+      c4Prop = null;
+    }
+    G.bomb = null;
+  }
+
+  function startRound() {
+    const B = G.bomb;
+    const rules = MODE.rules;
+    B.round++;
+    B.phase = 'live';
+    B.planted = false;
+    B.plantProg = 0;
+    B.playerDeadT = 0;
+    B.timer = rules.roundTime;
+    B.bombTimer = rules.bombTime;
+    for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
+    for (let i = 0; i < G.bots.length; i++) {
+      G.bots[i].bombTask = null;
+      G.bots[i].taskProgress = 0;
+    }
+    FPS.HUD.banner('第 ' + B.round + ' 回合 · 进攻方安放 C4', '', 1.8);
+  }
+
+  function endRound(winner, reason) {
+    const B = G.bomb;
+    const rules = MODE.rules;
+    if (!B || B.phase !== 'live') return;
+    B.phase = 'intermission';
+    B.inter = rules.intermission;
+    B.score[winner]++;
+    if (c4Prop) {
+      G.scene.remove(c4Prop.group);
+      c4Prop = null;
+    }
+    for (let i = 0; i < G.bots.length; i++) {
+      G.bots[i].bombTask = null;
+      G.bots[i].taskProgress = 0;
+    }
+    const atkWin = B.score[0] >= rules.roundsToWin;
+    const defWin = B.score[1] >= rules.roundsToWin;
+    if (atkWin || defWin) {
+      endMatch(atkWin ? 0 : 1, {
+        scoreHtml: '<span class="b">' + B.score[0] + '</span><i>:</i><span class="r">' + B.score[1] + '</span>',
+        note: '进攻方 ' + B.score[0] + ' : ' + B.score[1] + ' 防守方',
+      });
+      return;
+    }
+    FPS.HUD.banner(reason + ' · ' + (winner === 0 ? '进攻方' : '防守方') + '拿下本回合', winner === 0 ? 'good' : 'danger', 2.4);
+    FPS.Audio.play(winner === 0 ? 'win' : 'lose', 0.6);
+  }
+
+  G.plantBomb = function (by) {
+    const B = G.bomb;
+    if (!B || B.planted) return;
+    B.planted = true;
+    B.plantPos = new THREE.Vector3(by.pos.x, by.pos.y, by.pos.z);
+    c4Prop = FPS.Gfx.buildC4();
+    c4Prop.group.position.set(B.plantPos.x, B.plantPos.y + 0.02, B.plantPos.z);
+    G.scene.add(c4Prop.group);
+    FPS.HUD.banner('C4 已安放！', 'danger', 2);
+    FPS.Audio.play('start', 0.9);
+  };
+
+  G.defuseBomb = function () {
+    const B = G.bomb;
+    if (!B || !B.planted) return;
+    B.planted = false;
+    if (c4Prop) {
+      G.scene.remove(c4Prop.group);
+      c4Prop = null;
+    }
+    endRound(1, 'C4 已被拆除');
+  };
+
+  /** 分配炸弹任务：防守方拆包；玩家阵亡后由最近的进攻方队友代为安放（延迟 autoPlantDelay 秒） */
+  function assignBombTasks() {
+    const B = G.bomb;
+    if (!B) return;
+    if (B.planted) {
+      let best = null;
+      let bestD = Infinity;
+      for (let i = 0; i < G.bots.length; i++) {
+        const b = G.bots[i];
+        if (!b.alive || b.team !== FPS.TEAM_RED) continue;
+        const d = U.dist2D(b.pos.x, b.pos.z, B.plantPos.x, B.plantPos.z);
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+      for (let i = 0; i < G.bots.length; i++) {
+        const b = G.bots[i];
+        b.bombTask = b.team === FPS.TEAM_RED ? (b === best ? 'defuse' : null) : null;
+      }
+      return;
+    }
+    for (let i = 0; i < G.bots.length; i++) G.bots[i].bombTask = null;
+    // 玩家阵亡后延迟一段时间，队友才代为安放（给队友推进的时间，避免一上来就冲点位）
+    if (!G.player.alive && B.playerDeadT >= B.rules.autoPlantDelay) {
+      let best = null;
+      let bestD = Infinity;
+      for (let i = 0; i < G.bots.length; i++) {
+        const b = G.bots[i];
+        if (!b.alive || b.team !== FPS.TEAM_BLUE) continue;
+        const d = U.dist2D(b.pos.x, b.pos.z, G.player.pos.x, G.player.pos.z);
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+      if (best) best.bombTask = 'plant';
+    }
+  }
+
+  function updateBomb(dt) {
+    const B = G.bomb;
+    const rules = MODE.rules;
+    if (!B) return;
+    if (B.phase === 'intermission') {
+      B.inter -= dt;
+      if (B.inter <= 0) startRound();
+      return;
+    }
+    B.timer -= dt;
+    const p = G.player;
+    // 玩家阵亡计时：用于队友代为安放的延迟
+    if (p.alive) B.playerDeadT = 0;
+    else B.playerDeadT += dt;
+    // 道具表现：安放点呼吸、C4 红灯闪烁
+    if (siteMarker) {
+      const pulse = 0.4 + 0.25 * Math.sin(G.time * 3);
+      siteMarker.ring.material.opacity = pulse;
+      siteMarker.column.material.opacity = pulse * 0.09;
+    }
+    if (c4Prop) {
+      const blink = 0.5 + 0.5 * Math.sin(G.time * 14);
+      c4Prop.led.material.emissiveIntensity = 1.0 + blink * 3.4;
+    }
+    if (B.planted) {
+      B.bombTimer -= dt;
+      if (B.bombTimer <= 0) {
+        endRound(0, 'C4 爆炸');
+        return;
+      }
+    } else if (p.alive) {
+      // 玩家在安放点按住 E 安放 C4
+      const inSite = U.dist2D(p.pos.x, p.pos.z, B.site.x, B.site.z) < rules.siteRadius;
+      if (inSite && input.keys.KeyE) {
+        B.plantProg = Math.min(rules.plantTime, B.plantProg + dt);
+        if (B.plantProg >= rules.plantTime) G.plantBomb(p);
+      } else if (B.plantProg > 0) {
+        B.plantProg = Math.max(0, B.plantProg - dt * 0.7);
+      }
+    }
+    assignBombTasks();
+
+    const alive = [0, 0];
+    for (let i = 0; i < G.combatants.length; i++) {
+      const c = G.combatants[i];
+      if (c.alive) alive[c.team]++;
+    }
+    if (alive[0] === 0) {
+      endRound(1, '进攻方全灭');
+      return;
+    }
+    if (alive[1] === 0) {
+      endRound(0, '防守方全灭');
+      return;
+    }
+    if (!B.planted && B.timer <= 0) {
+      endRound(1, '时间耗尽未安放');
+      return;
+    }
+  }
+
+  /** 生存模式结算 */
+  function endSurvival(success) {
+    const cleared = G.wavesCleared;
+    endMatch(success ? 0 : -1, {
+      title: success ? '生存成功' : '生存结束',
+      cls: success ? 'win' : 'lose',
+      scoreHtml: '存活 ' + FPS.U.fmtTime(Math.max(0, cfg.timeLimit - G.timeLeft)) + ' · 肃清 ' + cleared + ' 波',
+      list: [G.player],
+      coins:
+        G.player.kills * FPS.ECONOMY.kill +
+        G.headshots * FPS.ECONOMY.headshot +
+        cleared * (FPS.ECONOMY.wave || 15),
+    });
   }
 
   function toMenu() {
@@ -753,24 +1098,30 @@
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  function endMatch(winner) {
+  function endMatch(winner, opt) {
+    opt = opt || {};
     if (state !== 'playing') return;
     state = 'ended';
     resetInput();
+    teardownBomb();
     // 金币结算：击杀 + 爆头加成 + 胜负奖励
     const eco = FPS.ECONOMY;
     let coins = G.player.kills * eco.kill + G.headshots * eco.headshot;
     coins += winner === 0 ? eco.win : winner === -1 ? eco.draw : eco.lose;
+    if (opt.coins != null) coins = opt.coins;
     G.earned = coins;
     FPS.Store.addCoins(coins);
     FPS.Store.recordMatch(G.player.kills, winner === 0);
     updateCoins();
-    FPS.HUD.showEnd(winner, G.score, G.combatants, coins);
-    const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
+    FPS.HUD.showEnd(winner, G.score, opt.list || G.combatants, coins, opt);
+    const timeOpt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
+    const m = FPS.MODES.find((x) => x.id === cfg.mode);
     const em = $('endMode');
     if (em) {
       em.textContent =
-        (cfg.mode === 'combat' ? '竞技模式' : '团队竞技') + ' · ' + (opt ? opt.label : cfg.timeLimit + ' 秒');
+        (m ? m.label : '团队竞技') +
+        ' · ' +
+        (MODE.bomb ? '先胜 ' + MODE.rules.roundsToWin + ' 回合' : timeOpt ? timeOpt.label : cfg.timeLimit + ' 秒');
     }
     $('end').classList.remove('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
@@ -790,7 +1141,7 @@
     let zone = null;
     for (let i = 0; i < G.combatants.length; i++) {
       const c = G.combatants[i];
-      if (!c.alive || c.team === shooter.team) continue;
+      if (!c.alive || !G.hostile(c, shooter)) continue;
       const h = FPS.Physics.rayHitActor(ox, oy, oz, dx, dy, dz, bestT, c.pos, c.isPlayer ? c.crouch : 0);
       if (h && h.t < bestT) {
         bestT = h.t;
@@ -832,11 +1183,12 @@
     victim.health = 0;
     victim.alive = false;
     victim.deaths++;
-    victim.respawnTimer = cfg.mode === 'combat' ? Infinity : cfg.respawnDelay;
+    victim.respawnTimer = MODE.respawn ? cfg.respawnDelay : Infinity;
     victim.killedBy = attacker.name;
     attacker.kills++;
     if (head && attacker.isPlayer) G.headshots++;
-    G.score[attacker.team]++;
+    // 个人竞技不记队伍比分，改用个人击杀数排名
+    if (!MODE.ffa) G.score[attacker.team]++;
     if (victim.model) victim.model.die();
     FPS.HUD.killFeed(attacker.name, victim.name, attacker.weapon.name, head, attacker.team, victim.team);
     if (attacker.isPlayer) {
@@ -845,7 +1197,7 @@
     } else if (!victim.isPlayer) {
       FPS.Audio.playAt('death', victim.pos.x, victim.pos.y + 1, victim.pos.z, 0.9);
     }
-    if (G.score[attacker.team] >= cfg.killTarget) endMatch(attacker.team);
+    // 注意：不再以击杀数提前结束对局，统一由时间（或模式专属条件）判定
   };
 
   /* ---------- 主循环 ---------- */
@@ -867,9 +1219,13 @@
     for (let i = 0; i < G.combatants.length; i++) {
       const c = G.combatants[i];
       if (c.alive) continue;
-      if (cfg.mode === 'combat') {
-        // 竞技模式：阵亡后不复活
-        if (c.isPlayer) respawnText = '已阵亡 · 观战至本局结束';
+      if (MODE.bomb) {
+        // 爆破模式：回合内阵亡不复活，等待下一回合
+        if (c.isPlayer) respawnText = '已阵亡 · 等待下一回合';
+        continue;
+      }
+      if (!MODE.respawn) {
+        if (c.isPlayer) respawnText = MODE.waves ? '已阵亡' : '已阵亡 · 观战至本局结束';
         continue;
       }
       c.respawnTimer -= dt;
@@ -878,8 +1234,38 @@
     }
     FPS.HUD.respawn(respawnText);
 
+    // 生存模式：波次推进；玩家阵亡即结束本局
+    if (MODE.waves) {
+      updateWaves(dt);
+      if (!p.alive) {
+        G.deathEndT += dt;
+        if (G.deathEndT > 1.2) {
+          endSurvival(false);
+          return;
+        }
+      }
+    }
+    // 爆破模式：回合流程
+    if (MODE.bomb) {
+      updateBomb(dt);
+      const B = G.bomb;
+      if (B && B.phase === 'live' && !B.planted && p.alive) {
+        const inSite = U.dist2D(p.pos.x, p.pos.z, B.site.x, B.site.z) < B.rules.siteRadius;
+        if (inSite) {
+          const pct = Math.round((B.plantProg / B.rules.plantTime) * 100);
+          FPS.HUD.prompt('按住 E 安放 C4　' + pct + '%');
+        } else {
+          FPS.HUD.prompt('');
+        }
+      } else {
+        FPS.HUD.prompt('');
+      }
+    } else {
+      FPS.HUD.prompt('');
+    }
+
     // 竞技模式：一方全灭即分出胜负
-    if (cfg.mode === 'combat') {
+    if (MODE.wipeEnds) {
       let blue = 0;
       let red = 0;
       for (let i = 0; i < G.combatants.length; i++) {
@@ -913,8 +1299,26 @@
     input.firePressed = false;
     input.jump = false;
 
-    if (state === 'playing' && G.timeLeft <= 0) {
-      endMatch(G.score[0] === G.score[1] ? -1 : G.score[0] > G.score[1] ? 0 : 1);
+    // 结束判定：统一由时间驱动（爆破模式由回合分决定）
+    if (state === 'playing' && G.timeLeft <= 0 && !MODE.bomb) {
+      if (MODE.ffa) {
+        // 个人竞技：按个人击杀数排名
+        const sorted = G.combatants.slice().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+        const me = G.player;
+        const top = sorted[0];
+        const winner = top === me ? 0 : top.kills === me.kills ? -1 : 1;
+        const rank = sorted.indexOf(me) + 1;
+        endMatch(winner, {
+          list: sorted,
+          title: '第 ' + rank + ' 名',
+          cls: winner === 0 ? 'win' : winner === 1 ? 'lose' : 'draw',
+          scoreHtml: '你的击杀 <b>' + me.kills + '</b> · 榜首 ' + top.kills,
+        });
+      } else if (MODE.waves) {
+        endSurvival(true);
+      } else {
+        endMatch(G.score[0] === G.score[1] ? -1 : G.score[0] > G.score[1] ? 0 : 1);
+      }
     }
   }
 
@@ -943,6 +1347,30 @@
       E.update(dt);
     }
     render();
+  }
+
+  /* ---------- 调试钩子 ---------- */
+  // 带 ?debug 参数时暴露内部状态，便于自动化脚本验证各模式的开始/结束/重开流程。
+  if (new URLSearchParams(location.search).has('debug')) {
+    window.FPS_DEBUG = {
+      get state() { return state; },
+      get mode() { return MODE; },
+      get cfg() { return cfg; },
+      G: G,
+      input: input,
+      startMatch: startMatch,
+      endMatch: endMatch,
+      /** 推进模拟时间（不渲染），用于快速跑到时间到 / 回合结束等边界 */
+      advance(seconds, step) {
+        step = step || 1 / 30;
+        const n = Math.max(1, Math.round(seconds / step));
+        for (let i = 0; i < n && state === 'playing'; i++) {
+          G.clock += step;
+          update(step);
+        }
+        return { state: state, timeLeft: G.timeLeft };
+      },
+    };
   }
 
   window.addEventListener('DOMContentLoaded', G.init);

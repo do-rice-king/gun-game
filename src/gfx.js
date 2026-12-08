@@ -685,6 +685,48 @@
   }
   G.gunMats = gunMats;
 
+  /* ---------- C4 与安放点 ---------- */
+  /** C4 炸药包：黑色箱体 + 红色指示灯 + 屏幕 + 天线，返回 { group, led } */
+  G.buildC4 = function () {
+    const M = gunMats();
+    const g = new THREE.Group();
+    const body = rbox(0.26, 0.1, 0.18, M.dark, 0, 0.05, 0, { r: 0.02 });
+    body.castShadow = true;
+    g.add(body);
+    g.add(rbox(0.2, 0.02, 0.13, M.green, 0, 0.105, 0, { r: 0.008 }));
+    const led = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xff3020, emissive: 0xff2010, emissiveIntensity: 2.4, roughness: 0.4 })
+    );
+    led.position.set(0.08, 0.12, 0.05);
+    g.add(led);
+    g.add(rbox(0.08, 0.05, 0.012, M.polymer, -0.06, 0.11, 0.04, { r: 0.005 }));
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.16, 6), M.steel);
+    ant.position.set(-0.1, 0.13, -0.05);
+    ant.rotation.z = 0.35;
+    g.add(ant);
+    return { group: g, led: led };
+  };
+
+  /** 安放点标记：地面光环 + 半透明光柱 */
+  G.buildSiteMarker = function (radius) {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.84, radius, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    g.add(ring);
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, 3.4, 28, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide })
+    );
+    column.position.y = 1.7;
+    g.add(column);
+    return { group: g, ring: ring, column: column };
+  };
+
   /* ---------- 几何体小工具 ---------- */
   function rbox(w, h, d, mat, x, y, z, o) {
     o = o || {};
