@@ -73,6 +73,44 @@
     return res;
   };
 
+  /** 碰撞体 XZ 均匀网格索引：按 colliders 数组身份缓存，切图后自动失效（新数组） */
+  const rayGrids = new WeakMap();
+  const RAY_CELL = 6;
+  function rayGridFor(colliders) {
+    let g = rayGrids.get(colliders);
+    if (g || !colliders.length) return g;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < colliders.length; i++) {
+      const b = colliders[i];
+      if (b.min.x < minX) minX = b.min.x;
+      if (b.max.x > maxX) maxX = b.max.x;
+      if (b.min.z < minZ) minZ = b.min.z;
+      if (b.max.z > maxZ) maxZ = b.max.z;
+    }
+    const cols = Math.max(1, Math.min(128, Math.ceil((maxX - minX) / RAY_CELL) + 1));
+    const rows = Math.max(1, Math.min(128, Math.ceil((maxZ - minZ) / RAY_CELL) + 1));
+    const buckets = new Array(cols * rows);
+    for (let i = 0; i < colliders.length; i++) {
+      const b = colliders[i];
+      const c0 = Math.max(0, Math.min(cols - 1, Math.floor((b.min.x - minX) / RAY_CELL)));
+      const c1 = Math.max(0, Math.min(cols - 1, Math.floor((b.max.x - minX) / RAY_CELL)));
+      const r0 = Math.max(0, Math.min(rows - 1, Math.floor((b.min.z - minZ) / RAY_CELL)));
+      const r1 = Math.max(0, Math.min(rows - 1, Math.floor((b.max.z - minZ) / RAY_CELL)));
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const k = r * cols + c;
+          (buckets[k] || (buckets[k] = [])).push(b);
+        }
+      }
+    }
+    g = { x0: minX, z0: minZ, cell: RAY_CELL, cols: cols, rows: rows, buckets: buckets };
+    rayGrids.set(colliders, g);
+    return g;
+  }
+
   /** 射线与场景盒体求交，返回最近命中 { t, box, nx, ny, nz } 或 null */
   P.raycast = function (ox, oy, oz, dx, dy, dz, maxT, colliders) {
     let bestT = maxT;
@@ -80,9 +118,8 @@
     let hnx = 0;
     let hny = 0;
     let hnz = 0;
-    for (let i = 0; i < colliders.length; i++) {
-      const b = colliders[i];
-      if (b.noBullet) continue;
+    const test = (b) => {
+      if (b.noBullet) return;
       let tmin = 0;
       let tmax = bestT;
       let axis = -1;
@@ -90,7 +127,7 @@
       let t1, t2, s;
       // X
       if (Math.abs(dx) < 1e-9) {
-        if (ox < b.min.x || ox > b.max.x) continue;
+        if (ox < b.min.x || ox > b.max.x) return;
       } else {
         t1 = (b.min.x - ox) / dx;
         t2 = (b.max.x - ox) / dx;
@@ -107,11 +144,11 @@
           sign = s;
         }
         if (t2 < tmax) tmax = t2;
-        if (tmin > tmax) continue;
+        if (tmin > tmax) return;
       }
       // Y
       if (Math.abs(dy) < 1e-9) {
-        if (oy < b.min.y || oy > b.max.y) continue;
+        if (oy < b.min.y || oy > b.max.y) return;
       } else {
         t1 = (b.min.y - oy) / dy;
         t2 = (b.max.y - oy) / dy;
@@ -128,11 +165,11 @@
           sign = s;
         }
         if (t2 < tmax) tmax = t2;
-        if (tmin > tmax) continue;
+        if (tmin > tmax) return;
       }
       // Z
       if (Math.abs(dz) < 1e-9) {
-        if (oz < b.min.z || oz > b.max.z) continue;
+        if (oz < b.min.z || oz > b.max.z) return;
       } else {
         t1 = (b.min.z - oz) / dz;
         t2 = (b.max.z - oz) / dz;
@@ -149,15 +186,50 @@
           sign = s;
         }
         if (t2 < tmax) tmax = t2;
-        if (tmin > tmax) continue;
+        if (tmin > tmax) return;
       }
-      if (axis < 0) continue; // 起点在盒内，忽略
+      if (axis < 0) return; // 起点在盒内，忽略
       if (tmin < bestT) {
         bestT = tmin;
         hit = b;
         hnx = axis === 0 ? sign : 0;
         hny = axis === 1 ? sign : 0;
         hnz = axis === 2 ? sign : 0;
+      }
+    };
+
+    const grid = colliders.length > 24 ? rayGridFor(colliders) : null;
+    if (!grid) {
+      for (let i = 0; i < colliders.length; i++) test(colliders[i]);
+    } else {
+      // 沿射线在 XZ 网格上做 DDA，只检查经过的格子（起点在网格外时钳到边界格）
+      let cx = Math.floor((ox - grid.x0) / grid.cell);
+      let cz = Math.floor((oz - grid.z0) / grid.cell);
+      cx = Math.max(0, Math.min(grid.cols - 1, cx));
+      cz = Math.max(0, Math.min(grid.rows - 1, cz));
+      const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+      const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+      const dtX = stepX ? Math.abs(grid.cell / dx) : Infinity;
+      const dtZ = stepZ ? Math.abs(grid.cell / dz) : Infinity;
+      let tmX = stepX > 0 ? (grid.x0 + (cx + 1) * grid.cell - ox) / dx : stepX < 0 ? (grid.x0 + cx * grid.cell - ox) / dx : Infinity;
+      let tmZ = stepZ > 0 ? (grid.z0 + (cz + 1) * grid.cell - oz) / dz : stepZ < 0 ? (grid.z0 + cz * grid.cell - oz) / dz : Infinity;
+      let t = 0;
+      for (;;) {
+        const bucket = grid.buckets[cz * grid.cols + cx];
+        if (bucket) for (let i = 0; i < bucket.length; i++) test(bucket[i]);
+        if (!stepX && !stepZ) break;
+        if (tmX < tmZ) {
+          t = tmX;
+          if (t > bestT) break;
+          tmX += dtX;
+          cx += stepX;
+        } else {
+          t = tmZ;
+          if (t > bestT) break;
+          tmZ += dtZ;
+          cz += stepZ;
+        }
+        if (cx < 0 || cx >= grid.cols || cz < 0 || cz >= grid.rows) break;
       }
     }
     return hit ? { t: bestT, box: hit, nx: hnx, ny: hny, nz: hnz } : null;
@@ -208,16 +280,20 @@
     let tmin = 0;
     let tmax = best;
     let ok = true;
-    const mins = [pos.x - BODY_HALF, pos.y, pos.z - BODY_HALF];
-    const maxs = [pos.x + BODY_HALF, pos.y + bodyTop, pos.z + BODY_HALF];
-    const o = [ox, oy, oz];
-    const d = [dx, dy, dz];
     for (let a = 0; a < 3 && ok; a++) {
-      if (Math.abs(d[a]) < 1e-9) {
-        if (o[a] < mins[a] || o[a] > maxs[a]) ok = false;
+      let minV, maxV, oV, dV;
+      if (a === 0) {
+        minV = pos.x - BODY_HALF; maxV = pos.x + BODY_HALF; oV = ox; dV = dx;
+      } else if (a === 1) {
+        minV = pos.y; maxV = pos.y + bodyTop; oV = oy; dV = dy;
       } else {
-        let t1 = (mins[a] - o[a]) / d[a];
-        let t2 = (maxs[a] - o[a]) / d[a];
+        minV = pos.z - BODY_HALF; maxV = pos.z + BODY_HALF; oV = oz; dV = dz;
+      }
+      if (Math.abs(dV) < 1e-9) {
+        if (oV < minV || oV > maxV) ok = false;
+      } else {
+        let t1 = (minV - oV) / dV;
+        let t2 = (maxV - oV) / dV;
         if (t1 > t2) {
           const tmp = t1;
           t1 = t2;
@@ -341,6 +417,10 @@
   let fScore = null;
   let came = null;
   let closed = null;
+  let gStamp = null;
+  let cameStamp = null;
+  let closedStamp = null;
+  let stamp = 0;
   const heap = [];
 
   function heapPush(i) {
@@ -392,10 +472,20 @@
       fScore = new Float32Array(n);
       came = new Int32Array(n);
       closed = new Uint8Array(n);
+      gStamp = new Int32Array(n);
+      cameStamp = new Int32Array(n);
+      closedStamp = new Int32Array(n);
     }
-    gScore.fill(Infinity);
-    closed.fill(0);
-    came.fill(-1);
+    // 版本戳代替全量 fill：只有本次寻路标记过的格子才有有效数据
+    stamp++;
+    if (stamp >= 0x7ffffffe) {
+      gStamp.fill(0);
+      cameStamp.fill(0);
+      closedStamp.fill(0);
+      stamp = 1;
+    }
+    const gAt = (i) => (gStamp[i] === stamp ? gScore[i] : Infinity);
+    const closedAt = (i) => closedStamp[i] === stamp && closed[i] === 1;
     heap.length = 0;
 
     const gc = goal % cols;
@@ -408,17 +498,19 @@
       return dx + dz + (1.4142 - 2) * Math.min(dx, dz);
     };
 
+    gStamp[start] = stamp;
     gScore[start] = 0;
     fScore[start] = h(start);
     heapPush(start);
     let found = false;
     while (heap.length) {
       const cur = heapPop();
-      if (closed[cur]) continue;
+      if (closedAt(cur)) continue;
       if (cur === goal) {
         found = true;
         break;
       }
+      closedStamp[cur] = stamp;
       closed[cur] = 1;
       const c = cur % cols;
       const r = (cur - c) / cols;
@@ -429,11 +521,13 @@
           const nr = r + dr;
           if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
           const ni = nr * cols + nc;
-          if (grid.blocked[ni] || closed[ni]) continue;
+          if (grid.blocked[ni] || closedAt(ni)) continue;
           if (dr && dc && (grid.blocked[r * cols + nc] || grid.blocked[nr * cols + c])) continue;
-          const ng = gScore[cur] + (dr && dc ? 1.4142 : 1) * grid.cost[ni];
-          if (ng < gScore[ni]) {
+          const ng = gAt(cur) + (dr && dc ? 1.4142 : 1) * grid.cost[ni];
+          if (ng < gAt(ni)) {
+            gStamp[ni] = stamp;
             gScore[ni] = ng;
+            cameStamp[ni] = stamp;
             came[ni] = cur;
             fScore[ni] = ng + h(ni);
             heapPush(ni);
@@ -444,7 +538,7 @@
     if (!found) return null;
 
     const pts = [];
-    for (let i = goal; i !== -1; i = came[i]) pts.push({ x: cellX(grid, i), z: cellZ(grid, i) });
+    for (let i = goal; i !== -1; i = cameStamp[i] === stamp ? came[i] : -1) pts.push({ x: cellX(grid, i), z: cellZ(grid, i) });
     pts.reverse();
     pts[0] = { x: sx, z: sz };
     if (N.isFree(grid, tx, tz)) pts[pts.length - 1] = { x: tx, z: tz };

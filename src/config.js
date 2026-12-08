@@ -7,6 +7,28 @@
   FPS.TEAM_RED = 1;
   FPS.TEAM_NAME = ['蓝队', '红队'];
 
+  /* ---------- 感染模式共用参数 ---------- */
+  FPS.INFECTION_RULES = {
+    prepTime: 15, // 开局准备期（秒）：期间可按 F 切换变身概率加成
+    boostChance: 0.5, // 玩家按 F 后成为首名感染者的概率
+    infectedRespawn: 1, // 感染者阵亡后复活延迟（秒）
+    meleeRange: 1.8, // 感染者近战判定距离
+    meleeCooldown: 0.8, // 近战判定间隔（秒）
+  };
+
+  /** 感染体近战“武器”：不进入武器库/背包，仅给 AI、HUD 与移动参数使用 */
+  FPS.INFECTED_WEAPON = {
+    id: 'infected', name: '感染体 · 利爪', cls: '近战', price: 0,
+    damage: 100, rpm: 75, auto: true,
+    magSize: 1, reserve: 0, reloadTime: 0,
+    spreadBase: 0, spreadMove: 0, spreadAir: 0, spreadShot: 0, spreadMax: 0, spreadRecover: 0,
+    recoilPitch: 0, recoilYaw: 0, recoilRecover: 0,
+    vmKick: 0, vmRot: 0, speedMul: 1, fovPunch: 0, shake: 0,
+    scope: null,
+    sound: 'infect', tracerColor: 0xff4a3a, flashScale: 0,
+    ai: { near: 1.8, far: 80, burst: [1, 1], pause: [0, 0] },
+  };
+
   /* ---------- 工具函数 ---------- */
   const U = (FPS.U = {});
   U.clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -198,10 +220,245 @@
       sound: 'svd', tracerColor: 0xffffff, flashScale: 1.3,
       ai: { near: 12, far: 55, burst: [1, 2], pause: [0.7, 1.2] },
     },
+    scar: {
+      id: 'scar', name: 'SCAR-H', cls: '步枪', price: 1200,
+      damage: 34, headMul: 4, legMul: 0.75,
+      rpm: 620, auto: true,
+      magSize: 30, reserve: 90, reloadTime: 2.4,
+      spreadBase: 0.2, spreadMove: 1.3, spreadAir: 2.9,
+      spreadShot: 0.3, spreadMax: 2.3, spreadRecover: 6.5,
+      recoilPitch: 1.0, recoilYaw: 0.42, recoilRecover: 7.8,
+      vmKick: 0.06, vmRot: 0.04,
+      speedMul: 0.92, fovPunch: 0.7, shake: 0.09,
+      scope: null,
+      sound: 'scar', tracerColor: 0xffd98a, flashScale: 1.0,
+      ai: { near: 7, far: 30, burst: [4, 8], pause: [0.3, 0.7] },
+    },
+    g3: {
+      id: 'g3', name: 'G3', cls: '步枪', price: 1300,
+      damage: 40, headMul: 4, legMul: 0.75,
+      rpm: 500, auto: true,
+      magSize: 20, reserve: 80, reloadTime: 2.6,
+      spreadBase: 0.24, spreadMove: 1.5, spreadAir: 3.1,
+      spreadShot: 0.35, spreadMax: 2.5, spreadRecover: 6.0,
+      recoilPitch: 1.35, recoilYaw: 0.55, recoilRecover: 7.0,
+      vmKick: 0.075, vmRot: 0.05,
+      speedMul: 0.88, fovPunch: 0.9, shake: 0.12,
+      scope: null,
+      sound: 'g3', tracerColor: 0xffd98a, flashScale: 1.05,
+      ai: { near: 8, far: 32, burst: [3, 6], pause: [0.35, 0.75] },
+    },
+    m24: {
+      id: 'm24', name: 'M24', cls: '狙击枪', price: 1600,
+      damage: 105, headMul: 4, legMul: 0.75,
+      rpm: 45, auto: false,
+      magSize: 5, reserve: 25, reloadTime: 3.0,
+      spreadBase: 3.0, spreadMove: 1.8, spreadAir: 4.8,
+      spreadShot: 1.3, spreadMax: 4.8, spreadRecover: 3.2,
+      recoilPitch: 3.4, recoilYaw: 0.75, recoilRecover: 4.8,
+      vmKick: 0.15, vmRot: 0.11,
+      speedMul: 0.82, fovPunch: 2.0, shake: 0.28,
+      scope: { fov: 18, spread: 0.02, moveMul: 0.45, time: 0.16 },
+      boltTime: 0.45,
+      sound: 'm24', tracerColor: 0xffffff, flashScale: 1.4,
+      ai: { near: 16, far: 65, burst: [1, 1], pause: [1.2, 2.0] },
+    },
+    barrett: {
+      id: 'barrett', name: 'Barrett', cls: '狙击枪', price: 2600,
+      damage: 150, headMul: 4, legMul: 0.8,
+      rpm: 28, auto: false,
+      magSize: 5, reserve: 15, reloadTime: 3.6,
+      spreadBase: 3.6, spreadMove: 2.2, spreadAir: 5.4,
+      spreadShot: 1.6, spreadMax: 5.4, spreadRecover: 2.8,
+      recoilPitch: 4.6, recoilYaw: 1.1, recoilRecover: 4.0,
+      vmKick: 0.2, vmRot: 0.15,
+      speedMul: 0.7, fovPunch: 2.8, shake: 0.38,
+      scope: { fov: 14, spread: 0.015, moveMul: 0.38, time: 0.2 },
+      boltTime: 0.55,
+      sound: 'barrett', tracerColor: 0xffe8b0, flashScale: 1.8,
+      ai: { near: 20, far: 80, burst: [1, 1], pause: [1.6, 2.6] },
+    },
+    ump45: {
+      id: 'ump45', name: 'UMP45', cls: '冲锋枪', price: 500,
+      damage: 28, headMul: 4, legMul: 0.75,
+      rpm: 650, auto: true,
+      magSize: 25, reserve: 100, reloadTime: 2.1,
+      spreadBase: 0.3, spreadMove: 0.8, spreadAir: 2.1,
+      spreadShot: 0.22, spreadMax: 2.3, spreadRecover: 7.5,
+      recoilPitch: 0.7, recoilYaw: 0.46, recoilRecover: 9.0,
+      vmKick: 0.045, vmRot: 0.032,
+      speedMul: 0.98, fovPunch: 0.5, shake: 0.06,
+      scope: null,
+      sound: 'ump45', tracerColor: 0xffe2a0, flashScale: 0.75,
+      ai: { near: 3, far: 20, burst: [4, 9], pause: [0.3, 0.6] },
+    },
+    p90: {
+      id: 'p90', name: 'P90', cls: '冲锋枪', price: 1100,
+      damage: 22, headMul: 4, legMul: 0.75,
+      rpm: 900, auto: true,
+      magSize: 50, reserve: 150, reloadTime: 2.5,
+      spreadBase: 0.45, spreadMove: 0.7, spreadAir: 2.0,
+      spreadShot: 0.14, spreadMax: 2.0, spreadRecover: 8.5,
+      recoilPitch: 0.45, recoilYaw: 0.4, recoilRecover: 10.0,
+      vmKick: 0.03, vmRot: 0.025,
+      speedMul: 1.0, fovPunch: 0.4, shake: 0.05,
+      scope: null,
+      sound: 'p90', tracerColor: 0xffe2a0, flashScale: 0.65,
+      ai: { near: 3, far: 18, burst: [7, 14], pause: [0.25, 0.55] },
+    },
+    deagle: {
+      id: 'deagle', name: '沙漠之鹰', cls: '手枪', price: 600,
+      damage: 48, headMul: 4, legMul: 0.75,
+      rpm: 300, auto: false,
+      magSize: 7, reserve: 35, reloadTime: 1.9,
+      spreadBase: 0.55, spreadMove: 1.2, spreadAir: 2.6,
+      spreadShot: 0.8, spreadMax: 3.2, spreadRecover: 7.0,
+      recoilPitch: 2.4, recoilYaw: 0.8, recoilRecover: 7.0,
+      vmKick: 0.09, vmRot: 0.07,
+      speedMul: 0.98, fovPunch: 0.8, shake: 0.12,
+      scope: null,
+      sound: 'deagle', tracerColor: 0xffd98a, flashScale: 1.1,
+      ai: { near: 4, far: 18, burst: [1, 2], pause: [0.5, 0.9] },
+    },
+    usp: {
+      id: 'usp', name: 'USP', cls: '手枪', price: 400,
+      damage: 26, headMul: 4, legMul: 0.75,
+      rpm: 400, auto: false,
+      magSize: 12, reserve: 48, reloadTime: 1.7,
+      spreadBase: 0.32, spreadMove: 0.9, spreadAir: 2.2,
+      spreadShot: 0.45, spreadMax: 2.8, spreadRecover: 8.5,
+      recoilPitch: 1.1, recoilYaw: 0.42, recoilRecover: 8.5,
+      vmKick: 0.045, vmRot: 0.05,
+      speedMul: 1.02, fovPunch: 0.5, shake: 0.06,
+      scope: null,
+      sound: 'usp', tracerColor: 0xffe2a0, flashScale: 0.6,
+      ai: { near: 3, far: 16, burst: [2, 4], pause: [0.4, 0.8] },
+    },
+    aa12: {
+      id: 'aa12', name: 'AA-12', cls: '霰弹枪', price: 2000,
+      damage: 14, pellets: 10, headMul: 2, legMul: 0.8,
+      rpm: 240, auto: true,
+      magSize: 8, reserve: 40, reloadTime: 3.6,
+      spreadBase: 3.0, spreadMove: 0.7, spreadAir: 1.6,
+      spreadShot: 0.7, spreadMax: 5.2, spreadRecover: 4.2,
+      recoilPitch: 3.6, recoilYaw: 1.0, recoilRecover: 4.8,
+      vmKick: 0.14, vmRot: 0.12,
+      speedMul: 0.88, fovPunch: 1.8, shake: 0.25,
+      scope: null,
+      sound: 'aa12', tracerColor: 0xffc880, flashScale: 1.3,
+      ai: { near: 3, far: 14, burst: [1, 3], pause: [0.7, 1.2] },
+    },
+    spas12: {
+      id: 'spas12', name: 'SPAS-12', cls: '霰弹枪', price: 1200,
+      damage: 18, pellets: 8, headMul: 2, legMul: 0.8,
+      rpm: 75, auto: false,
+      magSize: 8, reserve: 32, reloadTime: 3.4,
+      spreadBase: 3.2, spreadMove: 0.7, spreadAir: 1.6,
+      spreadShot: 0.85, spreadMax: 5.4, spreadRecover: 4.0,
+      recoilPitch: 4.0, recoilYaw: 1.1, recoilRecover: 4.8,
+      vmKick: 0.15, vmRot: 0.13,
+      speedMul: 0.93, fovPunch: 2.0, shake: 0.27,
+      scope: null,
+      sound: 'spas12', tracerColor: 0xffc880, flashScale: 1.35,
+      ai: { near: 3, far: 14, burst: [1, 1], pause: [0.8, 1.3] },
+    },
+    sks: {
+      id: 'sks', name: 'SKS', cls: '精确射手步枪', price: 1000,
+      damage: 48, headMul: 3, legMul: 0.75,
+      rpm: 300, auto: false,
+      magSize: 10, reserve: 60, reloadTime: 2.5,
+      spreadBase: 0.6, spreadMove: 2.0, spreadAir: 4.2,
+      spreadShot: 1.0, spreadMax: 3.6, spreadRecover: 5.5,
+      recoilPitch: 2.0, recoilYaw: 0.55, recoilRecover: 6.2,
+      vmKick: 0.1, vmRot: 0.075,
+      speedMul: 0.9, fovPunch: 1.2, shake: 0.16,
+      scope: { fov: 40, spread: 0.08, moveMul: 0.65, time: 0.14 },
+      sound: 'sks', tracerColor: 0xfff0b8, flashScale: 1.1,
+      ai: { near: 8, far: 40, burst: [1, 3], pause: [0.6, 1.1] },
+    },
+    qbu: {
+      id: 'qbu', name: 'QBU-88', cls: '精确射手步枪', price: 1700,
+      damage: 60, headMul: 3.2, legMul: 0.75,
+      rpm: 250, auto: false,
+      magSize: 10, reserve: 50, reloadTime: 2.7,
+      spreadBase: 0.55, spreadMove: 2.2, spreadAir: 4.5,
+      spreadShot: 1.2, spreadMax: 4.0, spreadRecover: 5.0,
+      recoilPitch: 2.4, recoilYaw: 0.6, recoilRecover: 6.0,
+      vmKick: 0.12, vmRot: 0.085,
+      speedMul: 0.86, fovPunch: 1.5, shake: 0.2,
+      scope: { fov: 32, spread: 0.05, moveMul: 0.55, time: 0.15 },
+      sound: 'qbu', tracerColor: 0xffffff, flashScale: 1.2,
+      ai: { near: 10, far: 48, burst: [1, 2], pause: [0.7, 1.2] },
+    },
+    rpk: {
+      id: 'rpk', name: 'RPK', cls: '轻机枪', price: 1600,
+      damage: 29, headMul: 4, legMul: 0.75,
+      rpm: 650, auto: true,
+      magSize: 75, reserve: 150, reloadTime: 4.2,
+      spreadBase: 0.65, spreadMove: 2.2, spreadAir: 3.8,
+      spreadShot: 0.2, spreadMax: 3.0, spreadRecover: 5.2,
+      recoilPitch: 0.72, recoilYaw: 0.52, recoilRecover: 6.2,
+      vmKick: 0.05, vmRot: 0.032,
+      speedMul: 0.8, fovPunch: 0.6, shake: 0.08,
+      scope: null,
+      sound: 'rpk', tracerColor: 0xffd98a, flashScale: 1.05,
+      ai: { near: 6, far: 30, burst: [8, 18], pause: [0.5, 1.0] },
+    },
+    mg4: {
+      id: 'mg4', name: 'MG4', cls: '轻机枪', price: 2400,
+      damage: 26, headMul: 4, legMul: 0.75,
+      rpm: 850, auto: true,
+      magSize: 100, reserve: 200, reloadTime: 4.8,
+      spreadBase: 0.75, spreadMove: 2.5, spreadAir: 4.0,
+      spreadShot: 0.24, spreadMax: 3.3, spreadRecover: 4.8,
+      recoilPitch: 0.68, recoilYaw: 0.58, recoilRecover: 5.8,
+      vmKick: 0.055, vmRot: 0.035,
+      speedMul: 0.76, fovPunch: 0.7, shake: 0.09,
+      scope: null,
+      sound: 'mg4', tracerColor: 0xffd98a, flashScale: 1.15,
+      ai: { near: 6, far: 32, burst: [10, 22], pause: [0.45, 0.9] },
+    },
+    m110: {
+      id: 'm110', name: 'M110', cls: '连狙', price: 1800,
+      damage: 56, headMul: 3, legMul: 0.75,
+      rpm: 280, auto: false,
+      magSize: 20, reserve: 80, reloadTime: 2.7,
+      spreadBase: 0.6, spreadMove: 2.1, spreadAir: 4.4,
+      spreadShot: 1.1, spreadMax: 3.8, spreadRecover: 5.2,
+      recoilPitch: 2.1, recoilYaw: 0.6, recoilRecover: 6.2,
+      vmKick: 0.11, vmRot: 0.08,
+      speedMul: 0.85, fovPunch: 1.4, shake: 0.18,
+      scope: { fov: 30, spread: 0.04, moveMul: 0.6, time: 0.15 },
+      sound: 'm110', tracerColor: 0xfff0b8, flashScale: 1.15,
+      ai: { near: 10, far: 46, burst: [1, 3], pause: [0.6, 1.1] },
+    },
+    psg1: {
+      id: 'psg1', name: 'PSG-1', cls: '连狙', price: 2100,
+      damage: 62, headMul: 3.2, legMul: 0.75,
+      rpm: 220, auto: false,
+      magSize: 10, reserve: 40, reloadTime: 2.8,
+      spreadBase: 0.5, spreadMove: 2.2, spreadAir: 4.6,
+      spreadShot: 1.3, spreadMax: 4.2, spreadRecover: 5.0,
+      recoilPitch: 2.5, recoilYaw: 0.65, recoilRecover: 5.8,
+      vmKick: 0.12, vmRot: 0.09,
+      speedMul: 0.83, fovPunch: 1.6, shake: 0.2,
+      scope: { fov: 26, spread: 0.035, moveMul: 0.55, time: 0.16 },
+      sound: 'psg1', tracerColor: 0xffffff, flashScale: 1.2,
+      ai: { near: 12, far: 52, burst: [1, 2], pause: [0.7, 1.2] },
+    },
   };
 
   /** 武器库展示顺序 */
-  FPS.WEAPON_ORDER = ['ak47', 'm4a1', 'mp5', 'awm', 'g18', 'm870', 'vector', 'mk14', 'm249', 'svd'];
+  FPS.WEAPON_ORDER = [
+    'ak47', 'm4a1', 'scar', 'g3',
+    'mp5', 'vector', 'ump45', 'p90',
+    'g18', 'usp', 'deagle',
+    'm870', 'spas12', 'aa12',
+    'awm', 'm24', 'barrett',
+    'mk14', 'sks', 'qbu',
+    'm249', 'rpk', 'mg4',
+    'svd', 'm110', 'psg1',
+  ];
 
   /** 背包槽位数量（对应数字键 1–5） */
   FPS.BAG_SLOTS = 5;
@@ -230,6 +487,9 @@
    * ffa      个人竞技：各自为战，时间到按个人击杀排名
    * survival 生存模式：独自面对一波波敌人，阵亡即结束
    * bomb     爆破模式：进攻方安放 C4，防守方阻止引爆，先胜 N 回合者获胜
+   * infection_classic 经典感染：玩家固定人类，AI 中随机 1 名转为感染者
+   * infection         感染模式：玩家可能被选中；准备期按 F 可将自己变身概率提高到 50%
+   * infection_defense 感染防守：人类小队对抗波次感染者，人类按复活时间重生
    */
   FPS.MODES = [
     { id: 'respawn', label: '团队竞技', desc: '阵亡后按复活时间重生，时间到按队伍比分判定' },
@@ -237,6 +497,9 @@
     { id: 'ffa', label: '个人竞技', desc: '各自为战互相击杀，时间到按击杀数排名' },
     { id: 'survival', label: '生存模式', desc: '独自面对一波波敌人，撑过更多波次' },
     { id: 'bomb', label: '爆破模式', desc: '进攻方安放 C4，防守方拆除，先胜 5 回合者获胜' },
+    { id: 'infection_classic', label: '经典感染', desc: '15 秒后出现 1 名感染者；玩家固定人类，被感染者近战击倒后转感染方' },
+    { id: 'infection', label: '感染模式', desc: '开局 15 秒准备期按 F 切换“变身概率 +50%”；人类被击倒后转感染方' },
+    { id: 'infection_defense', label: '感染防守', desc: '15 秒后感染者成波来袭；人类按当前复活时间重生，撑到时间结束即胜' },
   ];
 
   /** 各模式的专属参数 */
@@ -260,6 +523,66 @@
       siteRadius: 3.2, // 安放点半径
       autoPlantDelay: 6, // 玩家阵亡后队友代为安放的延迟
     },
+    infection_classic: Object.assign({}, FPS.INFECTION_RULES, { initialInfected: 1 }),
+    infection: Object.assign({}, FPS.INFECTION_RULES, { initialInfected: 1 }),
+    infection_defense: Object.assign({}, FPS.INFECTION_RULES, {
+      firstWave: 3,
+      perWave: 1,
+      maxWave: 8,
+      breakTime: 4,
+    }),
+  };
+
+  /**
+   * 菜单配置适用性 + 模式专属规则摘要。
+   * 全部从 MODE_RULES / INFECTION_RULES 派生，避免界面文案与实际逻辑脱节。
+   * level: 'on' 生效 | 'partial' 部分生效 | 'off' 不适用
+   */
+  FPS.modeDetails = function (id) {
+    const r = FPS.MODE_RULES[id] || {};
+    const key = String(id || '');
+    const inf = key.indexOf('infection') === 0;
+    const configs = {
+      time: key === 'bomb'
+        ? { level: 'off', note: '爆破模式采用回合制，单回合 ' + r.roundTime + ' 秒；总时长设置不生效。' }
+        : { level: 'on', note: '' },
+      respawn: key === 'combat'
+        ? { level: 'off', note: '竞技模式阵亡后不复活。' }
+        : key === 'survival'
+        ? { level: 'off', note: '生存模式阵亡即结束本局。' }
+        : key === 'bomb'
+        ? { level: 'off', note: '爆破模式阵亡后等待下一回合，复活时间设置不生效。' }
+        : inf
+        ? { level: 'partial', note: '仅决定人类复活时间；感染者固定 ' + FPS.INFECTION_RULES.infectedRespawn + ' 秒复活。' }
+        : { level: 'on', note: '' },
+      people: key === 'survival'
+        ? { level: 'off', note: '生存模式按波次投放敌人，双方人数设置不生效。' }
+        : { level: 'on', note: '' },
+    };
+    const rules = [];
+    if (inf) {
+      rules.push({ k: '准备期', v: r.prepTime + ' 秒' });
+      if (key === 'infection') rules.push({ k: 'F 键变身概率', v: Math.round(r.boostChance * 100) + '%' });
+      if (r.initialInfected) rules.push({ k: '初始感染者', v: r.initialInfected + ' 名' });
+      rules.push({ k: '感染者复活', v: r.infectedRespawn + ' 秒' });
+      rules.push({ k: '近战范围', v: r.meleeRange + ' 米' });
+      if (key === 'infection_defense') {
+        rules.push({ k: '首波感染者', v: r.firstWave + ' 名' });
+        rules.push({ k: '每波递增', v: '+' + r.perWave });
+        rules.push({ k: '同屏上限', v: r.maxWave + ' 名' });
+      }
+    } else if (key === 'bomb') {
+      rules.push({ k: '胜利回合', v: r.roundsToWin + ' 回合' });
+      rules.push({ k: '单回合时间', v: r.roundTime + ' 秒' });
+      rules.push({ k: 'C4 倒计时', v: r.bombTime + ' 秒' });
+      rules.push({ k: '安放 / 拆除', v: r.plantTime + ' / ' + r.defuseTime + ' 秒' });
+    } else if (key === 'survival') {
+      rules.push({ k: '首波敌人', v: r.firstWave + ' 名' });
+      rules.push({ k: '每波递增', v: '+' + r.perWave });
+      rules.push({ k: '同屏上限', v: r.maxWave + ' 名' });
+      rules.push({ k: '波间休整', v: r.breakTime + ' 秒' });
+    }
+    return { configs: configs, rules: rules };
   };
 
   /** 可选复活时间（秒） */
@@ -269,6 +592,9 @@
     { sec: 5, label: '5 秒' },
     { sec: 10, label: '10 秒' },
   ];
+
+  /** 画质档位顺序（与 game.js 的 TIERS 键一致） */
+  FPS.QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];
 
   FPS.DEFAULTS = {
     blue: 5,

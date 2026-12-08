@@ -1,10 +1,12 @@
-/* 玩家存档：金币、已解锁武器与背包配置（localStorage；不可用时退化为仅内存存档） */
+/* 玩家存档：金币、已解锁武器与背包配置、对局设置（localStorage；不可用时退化为仅内存存档） */
 (function () {
   'use strict';
   const FPS = window.FPS;
   const KEY = 'fps.profile.v1';
+  const SETTINGS_KEY = 'fps.settings.v1';
   const S = (FPS.Store = {});
   let mem = null;
+  let settingsMem = null;
 
   /** 初始自带武器：价格为 0 的武器 */
   function starters() {
@@ -118,6 +120,61 @@
     }
     save();
     return true;
+  };
+
+  /* ---------- 对局设置（画质 / 地图 / 模式 / 难度 / 人数 / 复活 / 灵敏度 / 音量） ---------- */
+  function defaultSettings() {
+    const d = {};
+    for (const k in FPS.DEFAULTS) d[k] = FPS.DEFAULTS[k];
+    d.sensitivity = FPS.PLAYER.sensitivity;
+    d.volume = 0.7;
+    return d;
+  }
+
+  function sanitizeSettings(raw) {
+    const d = defaultSettings();
+    if (!raw || typeof raw !== 'object') return d;
+    const clamp = FPS.U.clamp;
+    if (Number.isFinite(raw.sensitivity)) d.sensitivity = clamp(raw.sensitivity, 0.0005, 0.01);
+    if (Number.isFinite(raw.volume)) d.volume = clamp(raw.volume, 0, 1);
+    if (Number.isFinite(raw.blue)) d.blue = Math.round(clamp(raw.blue, 1, 5));
+    if (Number.isFinite(raw.red)) d.red = Math.round(clamp(raw.red, 1, 5));
+    if (d.blue + d.red > FPS.RULES.maxTotal) d.red = FPS.RULES.maxTotal - d.blue;
+    if (FPS.TIME_OPTIONS.some((t) => t.sec === raw.timeLimit)) d.timeLimit = raw.timeLimit;
+    if (FPS.RESPAWN_OPTIONS.some((t) => t.sec === raw.respawnDelay)) d.respawnDelay = raw.respawnDelay;
+    if (FPS.DIFFICULTY[raw.difficulty]) d.difficulty = raw.difficulty;
+    if (FPS.QUALITY_ORDER.indexOf(raw.quality) >= 0) d.quality = raw.quality;
+    if (FPS.MODES.some((m) => m.id === raw.mode)) d.mode = raw.mode;
+    if (FPS.MAPS && FPS.MAPS.some((m) => m.id === raw.map)) d.map = raw.map;
+    return d;
+  }
+
+  function loadSettings() {
+    if (settingsMem) return settingsMem;
+    let raw = null;
+    try {
+      const txt = window.localStorage.getItem(SETTINGS_KEY);
+      raw = txt ? JSON.parse(txt) : null;
+    } catch (e) {
+      raw = null;
+    }
+    settingsMem = sanitizeSettings(raw);
+    return settingsMem;
+  }
+
+  /** 读取设置（返回副本，避免外部直接改写内部状态） */
+  S.settings = () => Object.assign({}, loadSettings());
+
+  /** 合并并持久化设置；字段合法性由 sanitizeSettings 统一校正 */
+  S.saveSettings = (patch) => {
+    if (!patch || typeof patch !== 'object') return S.settings();
+    settingsMem = sanitizeSettings(Object.assign(loadSettings(), patch));
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settingsMem));
+    } catch (e) {
+      // 隐私模式：仅保留内存设置
+    }
+    return S.settings();
   };
 
   /** 记录一局战绩 */

@@ -2,3 +2,7 @@
 .screenshots/
 .trae/
 .trae-html-share-packages/
+releases/
+shots/
+.worktrees/
+.workbuddy/

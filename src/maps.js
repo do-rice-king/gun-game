@@ -1011,6 +1011,7 @@
   FPS.MAPS.forEach((m) => {
     m.sunDir = new THREE.Vector3(m.sun.dir[0], m.sun.dir[1], m.sun.dir[2]).normalize();
     m.fogColor = new THREE.Color().setRGB(m.fog.color[0], m.fog.color[1], m.fog.color[2]);
+    m.fogDensity = m.fog.density;
     m.skyPreset = FPS.Gfx.SKY_PRESETS[m.sky];
   });
 })();

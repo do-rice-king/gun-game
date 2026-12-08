@@ -111,7 +111,7 @@ DOMContentLoaded
 `dt` 被夹在 `[0, 0.033]`。按 `state` 分支：
 - `'playing'` → `update(dt)`（`game.js:1204`）
 - `'menu'` → 镜头环绕当前地图 + `G.map.update()` + `E.update()`
-- `'paused'` / `'ended'` → **不做任何更新，但仍调用 `render()`**（见 TODO P1-9）
+- `'paused'` → **不更新也不渲染**；`'ended'` → 不更新但仍调用 `render()`
 
 `render()` 末尾统一走 `composer.render()`（`game.js:1317`）。
 
@@ -127,13 +127,14 @@ DOMContentLoaded
 ### 4.1 `config.js` — 配置与工具（无依赖）
 - `FPS.U`：工具函数 `clamp` `lerp` `rand` `randInt` `pick` `sign` `damp` `wrapAngle` `turnToward` `dist2D` `fmtTime`。
 - 全部可调参数：`FPS.PLAYER`（移动/视角/下蹲）、`FPS.WEAPONS` / `FPS.WEAPON_ORDER` / `FPS.BAG_SLOTS`、`FPS.ECONOMY`、`FPS.RULES`、`FPS.MODES` / `FPS.MODE_RULES`、`FPS.TIME_OPTIONS`、`FPS.RESPAWN_OPTIONS`、`FPS.DEFAULTS`、`FPS.DIFFICULTY`、`FPS.BOT_NAMES`。
+- `FPS.modeDetails(id)`：从 `MODE_RULES` / `INFECTION_RULES` 派生菜单配置适用性（`configs.time/respawn/people` 的 `level` 为 `on`/`partial`/`off` 与原因文案）和该模式的专属规则摘要（`rules` 数组）。菜单标注与点击拦截共用此函数；改规则数值会同步反映到界面，无需另改文案。
 - 约定：`FPS.TEAM_BLUE = 0`、`FPS.TEAM_RED = 1`。
 - **改数值只改这里**，不要散落到逻辑文件。
 
 ### 4.2 `store.js` — 玩家存档
 - localStorage key：`fps.profile.v1`；不可用时退化为内存存档（`S.persisted()` 可查）。
 - 接口：`S.get()` `S.coins()` `S.owns(id)` `S.bag()` `S.persisted()` `S.addCoins(n)` `S.buy(id)` `S.setSlot(i, id)` `S.recordMatch(kills, won)`。
-- **只存金币/解锁/背包**，不存对局设置（画质、地图、模式等），见 TODO P2。
+- 存档 key `fps.profile.v1` 存金币/解锁/背包；另有 `fps.settings.v1` 存对局设置（画质、地图、模式、人数、难度、复活、灵敏度、音量）。
 
 ### 4.3 `gfx.js` — 图形资源工厂（最大的模块）
 - 缓存机制：模块内 `cache` + `cached(key, fn)`；`G.tex` / `G.canvas` 是带缓存的贴图/画布工厂。
@@ -147,7 +148,7 @@ DOMContentLoaded
 ### 4.4 `audio.js` — 音效
 - 全部 WebAudio 实时合成。`A.init()` 需在用户手势后调用（`AudioContext` 限制）。
 - 接口：`A.init()` `A.setListener(x, y, z, yaw)` `A.play(name, vol, pitch)` `A.playAt(name, x, y, z, vol)`（带空间衰减）。
-- 主音量**硬编码**在 `audio.js:33`（0.7），无 UI 滑块，见 TODO P2。
+- 主音量默认 0.7，可由 `A.setVolume(v)` 调整，菜单有滑块并持久化到 `fps.settings.v1`。
 
 ### 4.5 `map.js` — 运输船地图 + 构建工具
 - `FPS.Map.DECK`：可活动甲板范围 `{ x0:-31, x1:31, z0:-12.5, z1:12.5 }`。
@@ -160,8 +161,7 @@ DOMContentLoaded
 - `buildDesert` / `buildNight` / `buildRing` / `buildCanyon` / `buildPlant`，各自 `return { group, colliders, spawns, radarRects, detail, bounds, update }`。
   **返回值结构必须与 `map.js` 一致**，`spawns` 为 `[[蓝队出生点...], [红队出生点...]]`，元素 `{ x, z, yaw }`。
 - 注册表 `FPS.MAPS`（`maps.js:936`）：每项 `{ id, name, desc, build, sky, sun:{dir,color,intensity}, fog:{color,density}, env, exposure, menu:{rx,rz,h,ty} }`。
-  尾部 `forEach` 派生 `sunDir` / `fogColor` / `skyPreset`。
-  ⚠️ **注意：派生的是 `fogColor`，而 `game.js:256` 读的是 `def.fogDensity`（不存在）**，见 TODO P0。
+  尾部 `forEach` 派生 `sunDir` / `fogColor` / `fogDensity` / `skyPreset`，`loadMap()` 直接读取这些派生字段。
 
 ### 4.7 `physics.js` — 碰撞 / 射线 / 寻路
 - `P.moveActor(pos, hx, hy, hz, dx, dy, dz, colliders)`（`physics.js:14`）：逐轴（X→Z→Y）移动 AABB 并推出重叠，返回 `{ ground, hitX, hitZ, ceil }`。
@@ -181,7 +181,7 @@ DOMContentLoaded
 - `FPS.CharacterModel(team, name, showTag)`（`actor.js:109`）：程序化士兵模型（装备、背心、头盔、护目镜等）。
   构造时创建 **13 个 `MeshStandardMaterial`**（收集在 `this.mats`）+ 60+ 几何体 + `nameTag` 的 CanvasTexture（`actor.js:84`）。
   方法：`applyHold(handZ, pistol)` `setWeapon(id)` `update(dt, speed, pitch)` `flash()` `flinch()` `die()` `revive()` `sync(c)` `muzzleWorld(out)`。
-- ⚠️ `setWeapon()`（`actor.js:361`）每次都 dispose 旧几何体并**重新 `buildGun()`**；模型整体**没有 dispose 方法**。见 TODO P0。
+- `setWeapon()` 从 `sharedGuns` 缓存取枪模并 clone（共享几何体与材质），不再重复 `buildGun()`；`dispose()` 释放角色独占材质/几何体/nameTag 贴图，跳过缓存枪模几何体。
 
 ### 4.10 `weapons.js` — 玩家武器系统
 - `buildViewModel(id)`（`weapons.js:11`）：第一人称枪模 + 双臂。
@@ -201,7 +201,7 @@ DOMContentLoaded
 
 ### 4.13 `hud.js` — HUD
 - `H.init(g)` `H.buildBags()` `H.show(v)` `H.reset(cfg)` `H.prompt(text, danger)` `H.hitMarker(head, kill)` `H.damageNumber(x,y,z, amount, head)` `H.damageFrom(angle, amount)` `H.killFeed(...)` `H.killPopup(name, head)` `H.banner(text, cls, dur)` `H.respawn(text)` `H.update(dt)` `H.showEnd(winner, score, list, coins, opt)`。
-- `H.update(dt)`（`hud.js:208`）**每帧**执行：写 `--gap` CSS 变量（`:216`）、写 vignette opacity（`:296`）、全量重绘雷达 canvas（`:345`）。见 TODO P1。
+- `H.update(dt)` 对 `--gap` 与 vignette 做脏值判断，雷达约 30Hz 重绘；数值变化与动画仍逐帧更新。
 - 雷达是 `<canvas id="radar" width=170 height=170>`。
 
 ### 4.14 `game.js` — 对局主流程（编排层）
@@ -216,7 +216,8 @@ DOMContentLoaded
   | high | 1.5 | 2048 | 0.5 | 开 | 开 | 0 | 显示 |
   | ultra | 2 | 4096 | 1 | 开 | 开 | 4 | 显示 |
 
-- 后期管线：自写 `GradeShader`（色差/饱和度/S 曲线/暗角/胶片颗粒）+ `GtaoPass`（继承 `THREE.GTAOPass`）+ `VmPass`（清深度后叠加第一人称枪模）。
+- 后期管线：自写 `GradeShader`（色差/饱和度/S 曲线/暗角/胶片颗粒）+ `GtaoPass`（继承 `THREE.GTAOPass`）+ `VmPass`（清深度后叠加第一人称枪模）。菜单状态禁用 GTAO/Bloom/SMAA；`trackPerformance()` 连续 3 秒低于 40fps 自动降一档（10 秒冷却）。
+- `disposeMap()` 同时释放几何体与材质；贴图仍来自 `gfx.js` 共享缓存，不在切图时释放。
 - 模式能力开关 `resolveMode()`（`game.js:44`）返回 `{ id, teams, respawn, ffa, waves, bomb, wipeEnds, rules }`，逻辑分支全部读这个对象而非直接比较 `cfg.mode`。
 
 ---
@@ -319,7 +320,13 @@ toMenu()                             game.js:1088
        └─ fitShadow()
      renderMenu()
 ```
-⚠️ 此路径**不会**重新应用画质档位的 `detail.visible`（见 TODO P0）。
+`loadMap()` 末尾会重新应用画质档位的 `detail.visible`。
+
+### 6.3.1 模式专属配置
+`renderMenu()` 调 `FPS.modeDetails(cfg.mode)`：
+- `configs.time/respawn/people` 的 `level` 决定对应配置区加 `disabled`（off）或 `partial` 类；原因写入 `#timeNote` / `#respawnNote` / `#peopleNote`。CSS 为 `.section.disabled .row`（早期写成 `.row.disabled` 而类加在 section 上，禁用实际失效，已修复）。
+- `rules` 渲染到 `#modeRules`，展示该模式从 `MODE_RULES` 派生的专属参数。
+- `bindUI()` 的 `cfgAllows(key)` 在点击处理器里再做一次拦截，避免只靠 CSS 挡点击。感染模式的 `respawn` 为 `partial`（人类取菜单值，感染者取 `INFECTION_RULES.infectedRespawn`），因此仍可编辑。
 
 ### 6.4 画质切换
 ```
@@ -370,7 +377,7 @@ toMenu()                             game.js:1088
 `id` `name` `cls` `price` · `damage` `pellets` `headMul` `legMul` · `rpm` `auto` `boltTime` · `magSize` `reserve` `reloadTime` · `spreadBase/Move/Air/Shot/Max/Recover`（度） · `recoilPitch/Yaw/Recover` · `vmKick` `vmRot` `speedMul` `fovPunch` `shake` · `scope: null | { fov, spread, moveMul, time }` · `sound` `tracerColor` `flashScale` · `ai: { near, far, burst:[min,max], pause:[min,max] }`。
 
 ### 7.6 存档结构（`fps.profile.v1`）
-`{ coins, owned: string[], bag: string[], ... }`（`store.js`，含 `recordMatch` 统计字段）。
+`{ coins, owned: string[], bag: string[], ... }`（`store.js`，含 `recordMatch` 统计字段）。另有 `fps.settings.v1`：`{ blue, red, difficulty, quality, timeLimit, map, mode, respawnDelay, sensitivity, volume }`。
 
 ---
 
@@ -414,33 +421,40 @@ toMenu()                             game.js:1088
 2. **不要反向依赖 `FPS.Game`**：底层模块若需访问对局状态，用传入的 `game` / `G` 参数，不要在顶层引用 `FPS.Game`。
 3. **`gfx.js` 是共享底座**：`G.pbr` / `G.buildGun` / `G.buildSky` 的签名变更会波及 `map.js`、`maps.js`、`actor.js`、`weapons.js`、`game.js`。
 4. **材质不走缓存**：`G.pbr()` 每次调用都 `new MeshStandardMaterial`；`gfx.js` 内部的 `cache` 只缓存贴图集（`*Set()`），不缓存材质实例。
-5. **配置不持久化**：`cfg` 来自 `Object.assign({}, FPS.DEFAULTS)`（`game.js:24`），刷新页面即重置。存档只存金币/解锁/背包。
+5. **配置持久化**：`cfg` 初始仍来自 `Object.assign({}, FPS.DEFAULTS)`，但 `applySettings()` 会在 `init()` 时用 `fps.settings.v1` 覆盖；URL `?q=` 优先级高于存档。
 
 ### 9.2 约定易错点
 6. **`pos` 是脚底坐标**，不是中心 —— 计算碰撞盒、命中分区时勿重复加半高。
 7. **角色模型朝 +Z，枪模朝 -Z** —— 装配时靠 `rotation.y = Math.PI` 对齐。
-8. **`FPS.MAPS` 的 `fog` 是嵌套对象** `{ color, density }`，但 `game.js:256` 读的是扁平的 `def.fogDensity`（**undefined**）。派生字段只生成了 `fogColor`，没有 `fogDensity`。见 TODO P0。
+8. **`FPS.MAPS` 的 `fog` 是嵌套对象** `{ color, density }`，注册表尾部同时派生扁平的 `fogColor` 与 `fogDensity` 供 `loadMap()` 使用。
 9. **模式判断读 `MODE.*` 能力开关**，不要直接比较 `cfg.mode` 字符串（`resolveMode()` 的返回值是唯一权威）。
 10. **`noBullet` 碰撞体**挡人不挡子弹，寻路也会跳过它们 —— 加边界墙时注意别让 AI 以为能走出去。
 
 ### 9.3 资源与生命周期
-11. **`CharacterModel` 没有 dispose**：13 个材质 + 60+ 几何体 + nameTag CanvasTexture 只能靠 GC，无法显式释放显存。`clearBots()` / `clearFallenBots()` 只做 `scene.remove()`。
-12. **`disposeMap()` 只 dispose 几何体**（`game.js:228`），材质、ShaderMaterial、环境贴图不释放。
-13. **`setWeapon()` 每次重生重建枪模**（`actor.js:361`），Bot 频繁重生会持续创建/销毁 GPU buffer。
-14. **`GtaoPass` 覆写了 three 私有 API**（`game.js:114`）：`_overrideVisibility()` 与 `_visibilityCache`。r187 可用，**升级 three 大概率断裂** —— 升级前先验证这里。
+11. **`CharacterModel.dispose()`** 释放 13 个材质、独占几何体与 nameTag CanvasTexture；缓存枪模几何体标记为 `userData.sharedGeometry` 并跳过。`clearBots()` / `clearFallenBots()` 会调用它。
+12. **`disposeMap()` 释放几何体与材质**，但贴图仍来自 `gfx.js` 缓存；`windowTexture()` 已改为模块级缓存，切图不会累积新贴图。
+13. **`setWeapon()` 从 `sharedGuns` 缓存取枪模并 clone**，几何体/材质由所有 Bot 共享，不再每次重建。
+14. **`GtaoPass` 覆写了 three 私有 API**（`game.js:114`）：`_overrideVisibility()` 与 `_visibilityCache`。已锁定 r187 并在 `init()` 检查 `THREE.REVISION`；升级 three 前仍需回归验证。
 
 ### 9.4 性能敏感点
-15. **`Physics.raycast` 是全量线性遍历**，无空间划分。AI `perceive()` 每 0.12s 每敌人 2 条射线 + `decide()` 每帧 1 条。当前碰撞体数量级（几十个）可承受，地图复杂度上升会成为瓶颈。
-16. **`rayHitActor` 每次调用分配 4 个数组**（`physics.js:211-214`）。霰弹枪 9 弹丸 × 10 角色 = 90 次/发。
-17. **`Nav.findPath` 每次全量 `fill` 三个数组**（`physics.js:396-398`）。
-18. **`HUD.update` 每帧写 DOM 与重绘雷达 canvas**（`hud.js:216` / `:296` / `:345`）。
-19. **暂停与菜单状态仍走完整 `render()`**（`game.js:1333`），包括 ultra 档的 GTAO + Bloom + SMAA。
-20. **音效无节点池、无并发上限**：`audio.js:239` / `:248` 每次播放新建 GainNode + BufferSource + BiquadFilter。枪声无节流（仅 impact 有 45ms 节流）。
+15. **`Physics.raycast` 使用懒建的 XZ 均匀网格**（`RAY_CELL = 6`，按 colliders 数组身份用 WeakMap 缓存）与 DDA 遍历，不再全量线性扫描。
+16. **`rayHitActor` 改用标量局部变量**，不再每次分配 4 个数组。
+17. **`Nav.findPath` 使用版本戳数组**代替每次 `fill` 三个网格数组。
+18. **`HUD.update` 对 `--gap`/vignette 做脏值判断，雷达约 30Hz 重绘**。
+19. **暂停状态跳过 `render()`**；菜单禁用 GTAO/Bloom/SMAA，但仍有基础渲染与调色 pass。
+20. **音效有并发上限 24 与枪声 45ms 间隔节流**，但节点仍随播放创建（未做节点池）。
 
 ### 9.5 仓库卫生
-21. `.gitignore` 只忽略 `.backups/` `.screenshots/` `.trae/` `.trae-html-share-packages/`。**`releases/`、`shots/`、`.worktrees/` 均未忽略**（`git status` 显示为 untracked）。
+21. `.gitignore` 已补充 `releases/` `shots/` `.worktrees/`。`.worktrees/modes` 是否可删除仍需人工确认。
 22. `.worktrees/modes` 停在 `efc90cc`，与 master 同一 commit，**看起来是废弃 worktree** —— 删除前请确认。
 23. 仓库无 `package.json` / 无 lint / 无测试。验证手段是 `?debug` + `window.FPS_DEBUG.advance()`。
+
+### 9.6 感染模式与扩充武器
+24. 感染模式共 3 个 id：`infection_classic` / `infection` / `infection_defense`。`resolveMode()` 产出 `infection` / `infectionClassic` / `infectionPlayer` / `infectionDefense` 开关；所有判断应读 `MODE.*`。
+25. 感染流程：统一 15 秒准备期（`G.prepLeft`）→ `beginInfection()` 选人 → `G.infectCombatant()` 改阵营/武器/模型。仅 `infection` 模式读 `G.player.infectionBoost`，F 键可在准备期反复切换，命中概率 50%（`FPS.INFECTION_RULES.boostChance`）。经典感染的候选池排除玩家。
+26. 感染体是独立能力状态 `c.infected`，不是普通武器：玩家侧由 `Weapons.setInfected()` 切到利爪视图，Bot 侧由 `Bot.setInfected()` 换阵营/模型/近战 AI。普通枪击死亡仍走 `G.kill()`，感染体复活固定 1 秒；人类使用菜单复活时间。
+27. 感染防守复用 `MODE.waves` 的波次调度，但清波条件是 `G.waveKills >= G.waveTarget`（不是“当前存活数为 0”，因为感染体会 1 秒复活）；人类队友按 `cfg.blue - 1` 生成。
+28. 武器从 10 把扩到 26 把。新增 16 把都在 `config.js` 的 `FPS.WEAPONS` / `FPS.WEAPON_ORDER`，外形由 `gfx.js` 的 `EXTRA_GUNS` 参数表程序化生成，枪声由 `audio.js` 的 `gunshot(o)` 工厂按参数合成。新增武器均为付费，初始背包不变。
 
 ---
 
@@ -449,8 +463,8 @@ toMenu()                             game.js:1088
 ### 新增一把武器
 1. `config.js` → `FPS.WEAPONS` 加条目（字段见 §7.5），`price: 0` 表示初始自带。
 2. `config.js` → 加进 `FPS.WEAPON_ORDER`（决定武器库展示顺序）。
-3. `gfx.js` → `G.buildGun(id, lod)` 加该 id 的建模分支（没有则复用最接近的现有枪型）。
-4. `audio.js` → 确认 `A.play(def.sound)` 有对应音效名。
+3. `gfx.js` → 在 `EXTRA_GUNS` 参数表加一条，或在 `G.buildGun(id, lod)` 加专用分支；新表项会由 `buildExtraGun()` 程序化生成外形。
+4. `audio.js` → 在 `SOUNDS` 加同名条目；差异化枪声优先用 `gunshot(o)` 工厂传参。
 5. 武器库 UI 会自动从 `FPS.WEAPON_ORDER` 生成，无需改 HTML。
 
 ### 新增一张地图
@@ -466,7 +480,7 @@ toMenu()                             game.js:1088
 4. 复用 `MODE.*` 开关而非 `cfg.mode` 判断，保持一致性。
 
 ### 调整画质档位
-只改 `game.js:67` 的 `TIERS` 表。`applyQuality()`（`:276`）与 `buildComposer()`（`:144`）会读取它。注意 `loadMap()` 不重新应用 `detail.visible`（TODO P0），改动 `detail` 相关逻辑时需一并考虑。
+只改 `game.js` 的 `TIERS` 表。`applyQuality()` 与 `buildComposer()` 会读取它；`loadMap()` 末尾也会重新应用 `detail.visible`，改动 `detail` 相关逻辑时需一并考虑。自动降档按 `FPS.QUALITY_ORDER` 顺序执行。
 
 ---
 

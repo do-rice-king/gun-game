@@ -54,6 +54,19 @@
   const GUN_Z = 0.22; // 枪械挂点前伸
   const SHOULDER_X = 0.2;
 
+  /** 第三人称枪模缓存：按武器 id 复用几何体，避免 Bot 每次重生都重建整套网格 */
+  const sharedGuns = {};
+  function thirdPersonGun(id) {
+    if (!sharedGuns[id]) {
+      const built = FPS.Gfx.buildGun(id, 0);
+      built.group.traverse((o) => {
+        if (o.isMesh && o.geometry) o.userData.sharedGeometry = true;
+      });
+      sharedGuns[id] = built;
+    }
+    return sharedGuns[id];
+  }
+
   /** 肩关节位置 */
   function shoulderPos(sx) {
     return new THREE.Vector3(sx * SHOULDER_X, 0.5, 0.02);
@@ -127,6 +140,9 @@
     const bootMat = cloth(0x17181a, 0.82);
     const soleMat = std({ color: 0x0f1012, roughness: 0.95, metalness: 0 });
     const helmetMat = std({ color: TEAM_COLOR[team], roughness: 0.44, metalness: 0.16 });
+    this.vestMat = vestMat;
+    this.helmetMat = helmetMat;
+    this.baseTeam = team;
     const visorMat = std({ color: 0x0a1017, roughness: 0.1, metalness: 0.95 });
     const skinMat = std({ color: 0xbd8d67, roughness: 0.72, metalness: 0 });
     const metalMat = std({ color: 0x565c63, roughness: 0.4, metalness: 0.85 });
@@ -323,7 +339,11 @@
     this.muzzle = new THREE.Object3D();
     this.gun.add(this.muzzle);
 
-    if (showTag) root.add(nameTag(name, team === 0 ? '#4d9bff' : '#ff5a48'));
+    this.tag = null;
+    if (showTag) {
+      this.tag = nameTag(name, team === 0 ? '#4d9bff' : '#ff5a48');
+      root.add(this.tag);
+    }
     // 只有主要体块投影：小配件不参与阴影通道，避免每个角色的阴影绘制翻倍
     root.traverse((o) => {
       if (o.isMesh) o.castShadow = false;
@@ -348,6 +368,13 @@
     this.setWeapon('ak47');
   }
 
+  /** 切换感染外观：护甲/头盔变为病态色，武器换成利爪 */
+  CharacterModel.prototype.setInfected = function (on) {
+    this.vestMat.color.setHex(on ? 0x6d3b2a : TEAM_COLOR[this.baseTeam] || TEAM_COLOR[0]);
+    this.helmetMat.color.setHex(on ? 0x4c2b21 : TEAM_COLOR[this.baseTeam] || TEAM_COLOR[0]);
+    this.setWeapon(on ? 'infected' : 'ak47');
+  };
+
   /** 依据手中枪械重算双手握持位置（躯干局部坐标） */
   CharacterModel.prototype.applyHold = function (handZ, pistol) {
     const grip = new THREE.Vector3(0, GUN_Y - 0.085, GUN_Z - 0.07);
@@ -363,17 +390,31 @@
     for (let i = g.children.length - 1; i >= 0; i--) {
       const old = g.children[i];
       if (old === this.muzzle) continue;
-      old.traverse((o) => {
-        if (o.isMesh) o.geometry.dispose();
-      });
       g.remove(old);
     }
-    const gun = FPS.Gfx.buildGun(id, 0);
-    gun.group.rotation.y = Math.PI; // 角色模型朝 +Z，枪械默认朝 -Z
-    g.add(gun.group);
+    // 缓存的枪模几何体由所有 Bot 共用，clone() 只复制骨架节点、共享几何体与材质
+    const gun = thirdPersonGun(id);
+    const group = gun.group.clone(true);
+    group.rotation.y = Math.PI; // 角色模型朝 +Z，枪械默认朝 -Z
+    g.add(group);
     this.muzzle.position.set(-gun.muzzle.x, gun.muzzle.y, -gun.muzzle.z);
     // 手枪双手并拢握持，长枪左手扶护木
     this.applyHold(gun.handZ, Math.abs(gun.handZ) < 0.1);
+  };
+
+  /** 显式释放角色独占的显存资源；缓存枪模与 gfx.js 的共享贴图不在释放范围内 */
+  CharacterModel.prototype.dispose = function () {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.root.traverse((o) => {
+      if (o.isMesh && o.geometry && !o.userData.sharedGeometry) o.geometry.dispose();
+    });
+    for (let i = 0; i < this.mats.length; i++) this.mats[i].dispose();
+    if (this.tag) {
+      if (this.tag.material.map) this.tag.material.map.dispose();
+      this.tag.material.dispose();
+    }
+    if (this.root.parent) this.root.parent.remove(this.root);
   };
 
   CharacterModel.prototype.update = function (dt, speed, pitch) {

@@ -21,6 +21,8 @@
     this.game = game;
     this.bags = [];
     this.models = {};
+    this.infectedModel = null;
+    this.infected = false;
 
     this.vmScene = new THREE.Scene();
     this.vmCamera = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
@@ -80,7 +82,44 @@
     return m;
   };
 
+  /** 感染体专用第一人称模型（利爪），按需创建 */
+  Weapons.prototype._ensureInfectedModel = function () {
+    if (!this.infectedModel) {
+      const m = buildViewModel('infected');
+      m.group.visible = false;
+      this.root.add(m.group);
+      this.infectedModel = m;
+    }
+    return this.infectedModel;
+  };
+
+  /** 切换玩家感染状态：隐藏枪械、显示利爪，并清空换弹/开镜状态 */
+  Weapons.prototype.setInfected = function (on) {
+    on = !!on;
+    if (this.infected === on) return;
+    this.infected = on;
+    this.scoped = false;
+    this.scopeT = 0;
+    this.switchT = -1;
+    this.pending = -1;
+    this.reloadT = -1;
+    this.boltT = -1;
+    this.cooldown = 0;
+    if (on) {
+      for (const k in this.models) this.models[k].group.visible = false;
+      const m = this._ensureInfectedModel();
+      m.group.visible = true;
+      this.flash.position.copy(m.muzzle);
+      FPS.Audio.play('infect', 0.8);
+    } else {
+      if (this.infectedModel) this.infectedModel.group.visible = false;
+      this._showModel();
+    }
+  };
+
   Weapons.prototype.reset = function () {
+    this.infected = false;
+    if (this.infectedModel) this.infectedModel.group.visible = false;
     this.bags.forEach((b) => {
       b.ammo = b.def.magSize;
       b.reserve = b.def.reserve;
@@ -116,7 +155,8 @@
   Weapons.prototype._showModel = function () {
     const id = this.def.id;
     this._ensureModel(id);
-    for (const k in this.models) this.models[k].group.visible = k === id;
+    for (const k in this.models) this.models[k].group.visible = k === id && !this.infected;
+    if (this.infectedModel) this.infectedModel.group.visible = false;
     this.models[id].group.add(this.flash);
     this.flash.position.copy(this.models[id].muzzle);
   };
@@ -245,6 +285,20 @@
     const p = g.player;
     const b = this.bag;
     const d = b.def;
+
+    if (this.infected) {
+      this.cooldown = Math.max(0, this.cooldown - dt);
+      if (p.alive && this.cooldown <= 0 && input.fire) {
+        g.playerMelee();
+        this.cooldown = FPS.INFECTION_RULES.meleeCooldown;
+        this.kickVel -= 3.2;
+        FPS.Audio.play('infect', 0.6);
+      }
+      this.kickVel += (-300 * this.kickZ - 22 * this.kickVel) * dt;
+      this.kickZ += this.kickVel * dt;
+      this._animate(dt, p);
+      return;
+    }
 
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.sinceShot += dt;

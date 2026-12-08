@@ -188,6 +188,10 @@
     }
     .chip:hover { background: rgba(255, 255, 255, .14); }
     .chip.active { color: #ffd166; background: rgba(255, 209, 102, .18); border-color: #ffd166; }
+    .slider-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 14px; }
+    .slider-row label { min-width: 64px; opacity: .75; }
+    .slider-row input[type=range] { flex: 1; accent-color: #ffd166; }
+    .slider-row b { min-width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
     .stepper { display: flex; align-items: center; gap: 8px; }
     .stepper .who { font-size: 15px; }
     .stepper button {
@@ -270,7 +274,16 @@
     .mini.buy:hover:not(:disabled) { background: rgba(255, 209, 102, .26); }
     .mini:disabled { opacity: .38; cursor: not-allowed; }
     .bag.empty { opacity: .4; }
-    .row.disabled { opacity: .35; pointer-events: none; }
+    .section.disabled .row { opacity: .35; pointer-events: none; }
+    .section.disabled h3::after { content: ' · 本模式不适用'; font-size: 11px; font-weight: 400; color: #ff8a7a; }
+    .section.partial h3::after { content: ' · 部分生效'; font-size: 11px; font-weight: 400; color: #ffd166; }
+    .cfg-note { font-size: 11px; line-height: 1.5; margin-top: 5px; color: #ffb3a6; }
+    .section.partial .cfg-note { color: #ffd166; }
+    .rule-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+    .rule-grid > div { padding: 6px 8px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1); border-radius: 4px; }
+    .rule-grid .k { display: block; font-size: 11px; opacity: .6; }
+    .rule-grid .v { display: block; margin-top: 2px; font-size: 14px; color: #ffd166; font-weight: 600; }
+    .rule-grid .v.infected { color: #ff6a55; }
     #endMode { margin-bottom: 10px; text-align: center; font-size: 13px; opacity: .65; letter-spacing: 1px; }
     #endTable { width: 100%; border-collapse: collapse; font-size: 15px; }
     #endTable th { padding: 6px 10px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); }
@@ -342,6 +355,7 @@
           <button class="chip" data-time="600">10 分钟</button>
           <button class="chip" data-time="900">15 分钟</button>
         </div>
+        <div class="cfg-note" id="timeNote"></div>
       </div>
 
       <div class="section">
@@ -352,8 +366,12 @@
           <button class="chip" data-mode="ffa">个人竞技</button>
           <button class="chip" data-mode="survival">生存模式</button>
           <button class="chip" data-mode="bomb">爆破模式</button>
+          <button class="chip" data-mode="infection_classic">经典感染</button>
+          <button class="chip" data-mode="infection">感染模式</button>
+          <button class="chip" data-mode="infection_defense">感染防守</button>
         </div>
         <div class="hint" id="modeDesc">阵亡后按复活时间重生</div>
+        <div class="rule-grid" id="modeRules" style="margin-top: 10px"></div>
       </div>
 
       <div class="section" id="respawnRow">
@@ -364,6 +382,7 @@
           <button class="chip" data-respawn="5">5 秒</button>
           <button class="chip" data-respawn="10">10 秒</button>
         </div>
+        <div class="cfg-note" id="respawnNote"></div>
       </div>
 
       <div class="section" id="peopleRow">
@@ -388,6 +407,7 @@
           <button class="chip" data-blue="5" data-red="1">5 v 1</button>
           <button class="chip" data-blue="5" data-red="5">5 v 5</button>
         </div>
+        <div class="cfg-note" id="peopleNote"></div>
       </div>
 
       <div class="section">
@@ -406,6 +426,20 @@
           <button class="chip" data-q="medium">中</button>
           <button class="chip" data-q="high">高</button>
           <button class="chip" data-q="ultra">极致</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>操作与声音（自动保存）</h3>
+        <div class="slider-row">
+          <label for="sensRange">鼠标灵敏度</label>
+          <input id="sensRange" type="range" min="0.0005" max="0.01" step="0.0001" value="0.0022" />
+          <b id="sensVal">0.0022</b>
+        </div>
+        <div class="slider-row">
+          <label for="volRange">主音量</label>
+          <input id="volRange" type="range" min="0" max="1" step="0.05" value="0.7" />
+          <b id="volVal">70%</b>
         </div>
       </div>
 

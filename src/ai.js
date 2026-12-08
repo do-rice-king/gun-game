@@ -67,14 +67,35 @@
 
   /** 出生：随机分配枪械 */
   Bot.prototype.onSpawn = function () {
-    const ids = Object.keys(FPS.WEAPONS);
-    this.weapon = FPS.WEAPONS[ids[Math.floor(Math.random() * ids.length)]];
+    if (this.infected) {
+      this.weapon = FPS.INFECTED_WEAPON;
+      this.model.setInfected(true);
+    } else {
+      const ids = FPS.WEAPON_ORDER;
+      this.weapon = FPS.WEAPONS[ids[Math.floor(Math.random() * ids.length)]];
+      this.model.setWeapon(this.weapon.id);
+    }
     this.ammo = this.weapon.magSize;
     this.reserve = 999;
-    this.model.setWeapon(this.weapon.id);
     this.model.revive();
     this.cooldown = 0;
     this.reloadT = -1;
+    this.resetBrain();
+  };
+
+  /** 转为感染者：换到感染方、使用近战模型与行为 */
+  Bot.prototype.setInfected = function (on) {
+    on = !!on;
+    if (this.infected === on) return;
+    this.infected = on;
+    if (on) {
+      this.team = FPS.TEAM_RED;
+      this.weapon = FPS.INFECTED_WEAPON;
+      this.model.setInfected(true);
+      this.health = FPS.PLAYER.health;
+      this.alive = true;
+      this.respawnTimer = 0;
+    }
     this.resetBrain();
   };
 
@@ -209,6 +230,29 @@
     }
     const ai = this.weapon.ai;
 
+    // 感染者：始终追击最近目标，不使用枪械与炸弹任务
+    if (this.infected) {
+      if (this.target && this.targetVisible) {
+        this.navigate(this.target.pos.x, this.target.pos.z, dt);
+      } else if (this.hasLastSeen && now - this.lastSeenTime < 9) {
+        if (!this.navigate(this.lastSeen.x, this.lastSeen.z, dt)) this.hasLastSeen = false;
+      } else {
+        this.patrolT -= dt;
+        if (!this.path && this.patrolT <= 0) {
+          this.patrolT = U.rand(0.4, 1.2);
+          let pick = null;
+          let n = 0;
+          for (let i = 0; i < g.combatants.length; i++) {
+            const c = g.combatants[i];
+            if (c.alive && !c.infected && g.hostile(c, this) && Math.random() * ++n < 1) pick = c;
+          }
+          if (pick) this.setPath(pick.pos.x, pick.pos.z);
+        }
+        this.followPath();
+      }
+      return;
+    }
+
     // 爆破模式：优先执行炸弹任务（进攻方安放 / 防守方拆包）
     if (this.bombTask === 'plant' && g.bomb && !g.bomb.planted) {
       const site = g.bomb.site;
@@ -288,9 +332,31 @@
     }
   };
 
+  /* ---------- 感染体近战 ---------- */
+  Bot.prototype.infectedAttack = function (dt) {
+    const g = this.game;
+    const t = this.target;
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    if (g.prepLeft > 0 || !t || !t.alive || !this.targetVisible) return;
+    const dx = t.pos.x - this.pos.x;
+    const dz = t.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    const wantYaw = Math.atan2(-dx, -dz);
+    this.yaw = U.turnToward(this.yaw, wantYaw, g.diff.turn * 1.2 * dt);
+    this.pitch = U.turnToward(this.pitch, 0, g.diff.turn * dt);
+    if (d > FPS.INFECTION_RULES.meleeRange || this.cooldown > 0) return;
+    if (!FPS.Physics.los(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.1, t.pos.z, g.map.colliders)) return;
+    if (g.infectCombatant(t, this)) this.cooldown = FPS.INFECTION_RULES.meleeCooldown;
+  };
+
   /* ---------- 瞄准与射击 ---------- */
   Bot.prototype.aimAndShoot = function (dt) {
     const g = this.game;
+    if (this.infected) {
+      this.infectedAttack(dt);
+      return;
+    }
+    if (g.prepLeft > 0) return;
     const diff = g.diff;
     const def = this.weapon;
     const t = this.target;

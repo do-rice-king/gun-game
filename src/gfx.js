@@ -680,10 +680,125 @@
         green: std({ color: 0x35452f, metalness: 0.3, roughness: 0.62, roughnessMap: gr.orm }),
         lens: std({ color: 0x06121c, metalness: 1, roughness: 0.06, envMapIntensity: 1.6 }),
         brass: std({ color: 0xc8a04a, metalness: 1, roughness: 0.32 }),
+        flesh: std({ color: 0x8f3028, metalness: 0.05, roughness: 0.78 }),
       };
     });
   }
   G.gunMats = gunMats;
+
+  /* ---------- 新增枪械的程序化外形参数 ---------- */
+  const EXTRA_GUNS = {
+    scar: { body: 0.36, fore: 0.22, barrel: 0.30, r: 0.011, stock: 'std', optic: 'rail', mag: 'box', magSize: [0.034, 0.15, 0.07], handZ: -0.29, muzzleZ: -0.65, accent: 'polymer', extras: ['laser'] },
+    g3: { body: 0.40, fore: 0.24, barrel: 0.30, r: 0.011, stock: 'std', optic: 'iron', mag: 'box', magSize: [0.032, 0.18, 0.065], handZ: -0.32, muzzleZ: -0.70, accent: 'polymer', extras: ['ribbed'] },
+    m24: { body: 0.46, fore: 0.30, barrel: 0.42, r: 0.0105, stock: 'skeleton', optic: 'scope', mag: 'box', magSize: [0.030, 0.08, 0.075], handZ: -0.35, muzzleZ: -0.88, accent: 'green', extras: ['bolt'] },
+    barrett: { body: 0.52, fore: 0.32, barrel: 0.50, r: 0.014, stock: 'std', optic: 'scope', mag: 'box', magSize: [0.050, 0.12, 0.10], handZ: -0.40, muzzleZ: -1.02, accent: 'green', extras: ['brake', 'bipod'] },
+    ump45: { body: 0.30, fore: 0.14, barrel: 0.18, r: 0.010, stock: 'compact', optic: 'iron', mag: 'long', magSize: [0.036, 0.20, 0.055], handZ: -0.18, muzzleZ: -0.43, accent: 'polymer', extras: ['ribbed'] },
+    p90: { body: 0.38, fore: 0.20, barrel: 0.18, r: 0.009, stock: 'bullpup', optic: 'red', mag: 'box', magSize: [0.050, 0.08, 0.16], handZ: -0.20, muzzleZ: -0.52, accent: 'polymer', extras: ['topLoad'] },
+    deagle: { body: 0.22, fore: 0.0, barrel: 0.20, r: 0.012, stock: 'none', optic: 'iron', mag: 'box', magSize: [0.028, 0.105, 0.042], handZ: -0.02, muzzleZ: -0.27, accent: 'steel', extras: [] },
+    usp: { body: 0.20, fore: 0.0, barrel: 0.15, r: 0.009, stock: 'none', optic: 'iron', mag: 'box', magSize: [0.026, 0.09, 0.04], handZ: -0.01, muzzleZ: -0.22, accent: 'polymer', extras: [] },
+    aa12: { body: 0.42, fore: 0.28, barrel: 0.38, r: 0.016, stock: 'compact', optic: 'iron', mag: 'drum', magSize: [0.11, 0.11, 0.13], handZ: -0.34, muzzleZ: -0.76, accent: 'polymer', extras: ['bipod'] },
+    spas12: { body: 0.38, fore: 0.30, barrel: 0.42, r: 0.015, stock: 'std', optic: 'iron', mag: 'box', magSize: [0.035, 0.09, 0.075], handZ: -0.36, muzzleZ: -0.80, accent: 'wood', extras: ['ribbed'] },
+    sks: { body: 0.40, fore: 0.26, barrel: 0.36, r: 0.011, stock: 'wood', optic: 'iron', mag: 'box', magSize: [0.034, 0.10, 0.07], handZ: -0.32, muzzleZ: -0.74, accent: 'wood', extras: ['bayonet'] },
+    qbu: { body: 0.42, fore: 0.28, barrel: 0.40, r: 0.011, stock: 'skeleton', optic: 'scope', mag: 'box', magSize: [0.032, 0.11, 0.07], handZ: -0.34, muzzleZ: -0.80, accent: 'polymer', extras: ['bipod'] },
+    rpk: { body: 0.42, fore: 0.28, barrel: 0.40, r: 0.012, stock: 'std', optic: 'iron', mag: 'drum', magSize: [0.10, 0.12, 0.13], handZ: -0.33, muzzleZ: -0.78, accent: 'green', extras: ['bipod'] },
+    mg4: { body: 0.46, fore: 0.30, barrel: 0.42, r: 0.012, stock: 'folding', optic: 'red', mag: 'box', magSize: [0.10, 0.12, 0.15], handZ: -0.36, muzzleZ: -0.84, accent: 'green', extras: ['bipod', 'carry'] },
+    m110: { body: 0.44, fore: 0.30, barrel: 0.40, r: 0.011, stock: 'skeleton', optic: 'scope', mag: 'box', magSize: [0.034, 0.13, 0.07], handZ: -0.34, muzzleZ: -0.80, accent: 'green', extras: ['suppressor'] },
+    psg1: { body: 0.44, fore: 0.26, barrel: 0.42, r: 0.0105, stock: 'skeleton', optic: 'scope', mag: 'box', magSize: [0.032, 0.11, 0.07], handZ: -0.32, muzzleZ: -0.82, accent: 'polymer', extras: [] },
+  };
+
+  /** 按参数表生成差异化枪模：每把枪的外形由机匣、枪管、枪托、弹匣、瞄具与附件组合而成 */
+  function buildExtraGun(id, g, M, rb, cylZ, hi, seg) {
+    const p = EXTRA_GUNS[id];
+    if (!p) return null;
+    const mat = M[p.accent] || M.polymer;
+    const bodyZ = -p.body * 0.05;
+    g.add(rb(0.05, 0.075, p.body, M.steel, 0, 0, bodyZ));
+    g.add(rb(0.044, 0.022, p.body * 0.82, M.dark, 0, 0.047, bodyZ, { r: 0.006 }));
+    if (p.fore > 0) {
+      const foreZ = -(p.body * 0.5 + p.fore * 0.5 - 0.04);
+      g.add(rb(0.048, 0.055, p.fore, mat, 0, -0.005, foreZ));
+    }
+    const barrelStart = -(p.body * 0.5 + p.fore - 0.04);
+    g.add(cylZ(p.r, p.r * 0.92, p.barrel, M.steel, 0, 0.012, barrelStart - p.barrel * 0.5, seg));
+    g.add(cylZ(p.r * 1.45, p.r * 1.3, 0.05, M.dark, 0, 0.012, p.muzzleZ + 0.025, seg));
+
+    const stockZ = p.body * 0.5 + 0.12;
+    if (p.stock === 'std') {
+      g.add(rb(0.045, 0.085, 0.26, mat, 0, -0.02, stockZ, { rx: -0.06 }));
+      g.add(rb(0.042, 0.1, 0.045, mat, 0, -0.085, 0.08, { rx: 0.3 }));
+    } else if (p.stock === 'wood') {
+      g.add(rb(0.05, 0.095, 0.3, M.wood, 0, -0.02, stockZ, { rx: -0.08 }));
+      g.add(rb(0.04, 0.1, 0.045, M.wood, 0, -0.085, 0.08, { rx: 0.3 }));
+    } else if (p.stock === 'compact') {
+      g.add(rb(0.04, 0.07, 0.18, mat, 0, -0.015, stockZ - 0.04, { rx: -0.05 }));
+      g.add(rb(0.038, 0.1, 0.045, mat, 0, -0.085, 0.07, { rx: 0.3 }));
+    } else if (p.stock === 'skeleton') {
+      g.add(rb(0.02, 0.07, 0.26, mat, 0, 0.02, stockZ, { rx: -0.03 }));
+      g.add(rb(0.04, 0.09, 0.03, mat, 0, -0.03, stockZ + 0.13));
+      g.add(rb(0.038, 0.1, 0.045, mat, 0, -0.085, 0.08, { rx: 0.3 }));
+    } else if (p.stock === 'folding') {
+      g.add(cylZ(0.006, 0.006, 0.26, M.steel, 0.025, 0.02, stockZ, 6));
+      g.add(cylZ(0.006, 0.006, 0.26, M.steel, -0.025, 0.02, stockZ, 6));
+      g.add(rb(0.04, 0.09, 0.03, mat, 0, 0.02, stockZ + 0.13));
+      g.add(rb(0.038, 0.1, 0.045, mat, 0, -0.085, 0.08, { rx: 0.3 }));
+    } else if (p.stock === 'bullpup') {
+      g.add(rb(0.05, 0.07, 0.18, mat, 0, -0.012, p.body * 0.5 + 0.05));
+      g.add(rb(0.038, 0.1, 0.045, mat, 0, -0.085, 0.16, { rx: 0.3 }));
+    } else {
+      g.add(rb(0.034, 0.115, 0.05, mat, 0, -0.085, 0.05, { rx: 0.22 }));
+    }
+
+    const mw = p.magSize[0];
+    const mh = p.magSize[1];
+    const md = p.magSize[2];
+    const mag = new THREE.Group();
+    mag.position.set(0, -0.045, -p.body * 0.2);
+    if (p.mag === 'drum') {
+      mag.add(rb(mw, mh, md, M.green, 0, -mh * 0.5, 0, { r: 0.02 }));
+      mag.add(rb(mw * 0.7, mh * 0.5, md * 0.8, M.dark, 0, -mh * 0.2, 0));
+    } else if (p.mag === 'long') {
+      mag.add(rb(mw, mh, md, M.steel, 0, -mh * 0.5, 0, { rx: -0.12 }));
+    } else {
+      mag.add(rb(mw, mh, md, M.steel, 0, -mh * 0.5, 0, { rx: p.stock === 'none' ? 0.22 : -0.08 }));
+    }
+    g.add(mag);
+
+    if (p.optic === 'scope') {
+      g.add(rb(0.02, 0.03, 0.03, M.dark, 0, 0.055, -0.12));
+      g.add(rb(0.02, 0.03, 0.03, M.dark, 0, 0.055, 0.03));
+      g.add(cylZ(0.022, 0.022, 0.28, M.dark, 0, 0.085, -0.06, seg));
+      g.add(cylZ(0.028, 0.026, 0.07, M.dark, 0, 0.085, -0.23, seg));
+      g.add(cylZ(0.024, 0.024, 0.004, M.lens, 0, 0.085, -0.268, seg));
+    } else if (p.optic === 'red') {
+      g.add(rb(0.024, 0.032, 0.06, M.dark, 0, 0.072, -0.05, { r: 0.008 }));
+      g.add(rb(0.016, 0.016, 0.008, M.lens, 0, 0.072, -0.084));
+    } else if (p.optic === 'rail') {
+      g.add(rb(0.022, 0.012, 0.18, M.dark, 0, 0.058, -0.06));
+      g.add(rb(0.008, 0.04, 0.012, M.dark, 0, 0.075, -0.13));
+    } else if (p.optic === 'iron') {
+      g.add(rb(0.01, 0.035, 0.012, M.dark, 0, 0.06, -0.14));
+      g.add(rb(0.012, 0.028, 0.012, M.dark, 0, 0.058, 0.06));
+    }
+    if (p.extras.indexOf('bipod') >= 0) {
+      g.add(capsule(new THREE.Vector3(0.03, -0.02, p.muzzleZ + 0.22), new THREE.Vector3(0.07, -0.17, p.muzzleZ + 0.28), 0.005, M.steel, 6));
+      g.add(capsule(new THREE.Vector3(-0.03, -0.02, p.muzzleZ + 0.22), new THREE.Vector3(-0.07, -0.17, p.muzzleZ + 0.28), 0.005, M.steel, 6));
+    }
+    if (p.extras.indexOf('ribbed') >= 0) {
+      for (let i = 0; i < 3; i++) g.add(rb(0.052, 0.006, 0.022, M.dark, 0, 0.025, -0.16 - i * 0.07));
+    }
+    if (p.extras.indexOf('laser') >= 0) g.add(rb(0.02, 0.018, 0.06, M.dark, 0.04, 0.01, -0.18, { r: 0.006 }));
+    if (p.extras.indexOf('bolt') >= 0) {
+      g.add(cylZ(0.008, 0.008, 0.08, M.steel, 0.04, 0.015, -0.02, 8));
+      g.add(rb(0.012, 0.03, 0.012, M.dark, 0.04, 0.015, 0.03));
+    }
+    if (p.extras.indexOf('brake') >= 0) g.add(cylZ(p.r * 1.8, p.r * 1.8, 0.09, M.steel, 0, 0.012, p.muzzleZ - 0.02, seg));
+    if (p.extras.indexOf('topLoad') >= 0) g.add(rb(0.04, 0.02, 0.2, mat, 0, 0.055, -0.18));
+    if (p.extras.indexOf('bayonet') >= 0) g.add(rb(0.008, 0.008, 0.18, M.steel, 0, -0.018, p.muzzleZ + 0.08));
+    if (p.extras.indexOf('suppressor') >= 0) g.add(cylZ(p.r * 1.6, p.r * 1.6, 0.18, M.dark, 0, 0.012, p.muzzleZ - 0.09, seg));
+    if (p.extras.indexOf('carry') >= 0) g.add(rb(0.02, 0.025, 0.24, M.dark, 0, 0.075, -0.18, { r: 0.006 }));
+
+    return { mag: mag, muzzle: new THREE.Vector3(0, 0.012, p.muzzleZ), handZ: p.handZ };
+  }
 
   /* ---------- C4 与安放点 ---------- */
   /** C4 炸药包：黑色箱体 + 红色指示灯 + 屏幕 + 天线，返回 { group, led } */
@@ -978,17 +1093,44 @@
       g.add(mag);
       muzzle = new THREE.Vector3(0, 0.01, -0.96);
       handZ = -0.32;
-    } else {
-      g.add(rb(0.045, 0.075, 0.26, M.steel, 0, 0, -0.02));
-      g.add(rb(0.05, 0.05, 0.14, M.polymer, 0, -0.01, -0.21));
-      g.add(cylZ(0.009, 0.009, 0.1, M.steel, 0, 0.005, -0.33, seg));
-      g.add(rb(0.036, 0.095, 0.045, M.polymer, 0, -0.08, 0.06, { rx: 0.3 }));
+    } else if (id === 'infected') {
+      // 感染体：短爪 + 前臂骨架，无枪械挂点
+      g.add(rb(0.052, 0.06, 0.16, M.dark, 0, 0.01, 0.06));
+      g.add(capsule(new THREE.Vector3(0.045, -0.02, -0.02), new THREE.Vector3(0.075, -0.02, -0.22), 0.024, M.flesh, seg));
+      g.add(capsule(new THREE.Vector3(-0.045, -0.02, -0.02), new THREE.Vector3(-0.075, -0.02, -0.22), 0.024, M.flesh, seg));
+      for (let i = 0; i < 3; i++) {
+        const x = 0.075 + (i - 1) * 0.018;
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.085, 6), M.flesh);
+        claw.rotation.x = Math.PI / 2;
+        claw.position.set(x, -0.01, -0.255);
+        g.add(claw);
+        const claw2 = claw.clone();
+        claw2.position.x = -x;
+        g.add(claw2);
+      }
       mag = new THREE.Group();
-      mag.position.set(0, -0.04, -0.07);
-      mag.add(rb(0.028, 0.17, 0.045, M.steel, 0, -0.08, -0.01, { rx: -0.2 }));
+      mag.position.set(0, -0.04, 0);
       g.add(mag);
-      muzzle = new THREE.Vector3(0, 0.005, -0.4);
-      handZ = -0.21;
+      muzzle = new THREE.Vector3(0, -0.01, -0.3);
+      handZ = -0.1;
+    } else {
+      const extra = buildExtraGun(id, g, M, rb, cylZ, hi, seg);
+      if (extra) {
+        mag = extra.mag;
+        muzzle = extra.muzzle;
+        handZ = extra.handZ;
+      } else {
+        g.add(rb(0.045, 0.075, 0.26, M.steel, 0, 0, -0.02));
+        g.add(rb(0.05, 0.05, 0.14, M.polymer, 0, -0.01, -0.21));
+        g.add(cylZ(0.009, 0.009, 0.1, M.steel, 0, 0.005, -0.33, seg));
+        g.add(rb(0.036, 0.095, 0.045, M.polymer, 0, -0.08, 0.06, { rx: 0.3 }));
+        mag = new THREE.Group();
+        mag.position.set(0, -0.04, -0.07);
+        mag.add(rb(0.028, 0.17, 0.045, M.steel, 0, -0.08, -0.01, { rx: -0.2 }));
+        g.add(mag);
+        muzzle = new THREE.Vector3(0, 0.005, -0.4);
+        handZ = -0.21;
+      }
     }
     return { group: g, muzzle: muzzle, mag: mag, handZ: handZ };
   };

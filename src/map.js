@@ -9,6 +9,7 @@
   const C_H = 2.6; // 集装箱高
   const C_W = 2.5; // 集装箱宽
   const LEN = { 20: 6, 40: 12 }; // 20 尺 / 40 尺箱长度
+  let cachedWindowTex = null; // 建图专用贴图只生成一次，切图时由调用方释放材质而非贴图
 
   const COLORS = {
     red: '#b23a2e',
@@ -77,6 +78,7 @@
   ];
 
   function windowTexture() {
+    if (cachedWindowTex) return cachedWindowTex;
     const c = G.canvas(512, 128);
     const g = c.getContext('2d');
     const w = 512;
@@ -101,7 +103,8 @@
     g.fillRect(0, h - 12, w, 12);
     g.fillStyle = 'rgba(0,0,0,0.25)';
     g.fillRect(0, 0, w, 4);
-    return G.tex(c, true);
+    cachedWindowTex = G.tex(c, true);
+    return cachedWindowTex;
   }
 
   FPS.Map = { DECK: DECK };

@@ -64,9 +64,10 @@
     let wz = -cy * f - sy * r;
     const wl = Math.hypot(wx, wz);
     const w = g.weapons;
-    let speed = P.speed * w.def.speedMul;
+    const wdef = this.infected ? FPS.INFECTED_WEAPON : w.def;
+    let speed = P.speed * wdef.speedMul;
     speed *= U.lerp(1, P.crouchSpeed, this.crouch);
-    if (w.scopeT > 0.5 && w.def.scope) speed *= w.def.scope.moveMul;
+    if (!this.infected && w.scopeT > 0.5 && wdef.scope) speed *= wdef.scope.moveMul;
     if (wl > 0) {
       wx = (wx / wl) * speed;
       wz = (wz / wl) * speed;

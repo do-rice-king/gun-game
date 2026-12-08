@@ -5,6 +5,7 @@
   const U = FPS.U;
   const A = (FPS.Audio = {});
 
+  let volume = 0.7;
   let ctx = null;
   let master = null;
   let noiseBuf = null;
@@ -30,13 +31,20 @@
     comp.attack.value = 0.003;
     comp.release.value = 0.15;
     master = ctx.createGain();
-    master.gain.value = 0.7;
+    master.gain.value = volume;
     master.connect(comp);
     comp.connect(ctx.destination);
 
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  };
+
+  /** 主音量（0~1），可在初始化前调用 */
+  A.setVolume = function (v) {
+    if (!Number.isFinite(v)) return;
+    volume = U.clamp(v, 0, 1);
+    if (master) master.gain.value = volume;
   };
 
   A.setListener = function (x, y, z, yaw) {
@@ -79,6 +87,16 @@
     g.connect(dest);
     o.start(t);
     o.stop(t + dur + 0.03);
+  }
+
+  /** 按参数生成差异化枪声：主噪声音色 + 高频爆点 + 低频冲击 + 尾音 */
+  function gunshot(o) {
+    return function (d, t, p) {
+      noise(d, t, o.dur, o.gain, o.filter, o.f0 * p, o.f1 * p, o.q);
+      noise(d, t, o.hiDur || 0.04, o.hiGain || 0.7, 'highpass', o.hi || 4000, null, 0.5);
+      tone(d, t, o.toneDur, o.toneGain || 0.8, 'sine', o.toneF * p, o.toneF1 || 45);
+      noise(d, t + 0.02, o.tail || 0.4, o.tailGain || 0.18, 'lowpass', o.tailF || 900, o.tailF1 || 300, 0.5);
+    };
   }
 
   const SOUNDS = {
@@ -141,6 +159,27 @@
       noise(d, t, 0.06, 0.95, 'highpass', 3400, null, 0.5);
       tone(d, t, 0.22, 1.0, 'sine', 130 * p, 34);
       noise(d, t + 0.03, 0.9, 0.26, 'lowpass', 680, 140, 0.5);
+    },
+    scar: gunshot({ dur: 0.19, gain: 0.85, filter: 'bandpass', f0: 1450, f1: 560, q: 0.8, hiDur: 0.05, hi: 4000, toneDur: 0.14, toneF: 160, toneF1: 50, tail: 0.42, tailGain: 0.2, tailF: 1000, tailF1: 260 }),
+    g3: gunshot({ dur: 0.23, gain: 0.95, filter: 'lowpass', f0: 1750, f1: 260, q: 0.6, hiDur: 0.055, hi: 3200, toneDur: 0.19, toneF: 135, toneF1: 38, tail: 0.58, tailGain: 0.24, tailF: 760, tailF1: 160 }),
+    m24: gunshot({ dur: 0.42, gain: 1.0, filter: 'lowpass', f0: 2300, f1: 180, q: 0.6, hiDur: 0.07, hiGain: 0.85, hi: 3200, toneDur: 0.34, toneGain: 0.95, toneF: 115, toneF1: 28, tail: 0.95, tailGain: 0.28, tailF: 620, tailF1: 120 }),
+    barrett: gunshot({ dur: 0.58, gain: 1.0, filter: 'lowpass', f0: 1800, f1: 90, q: 0.5, hiDur: 0.09, hiGain: 0.9, hi: 2800, toneDur: 0.5, toneGain: 1.0, toneF: 85, toneF1: 22, tail: 1.25, tailGain: 0.32, tailF: 480, tailF1: 90 }),
+    ump45: gunshot({ dur: 0.12, gain: 0.68, filter: 'bandpass', f0: 1900, f1: 700, q: 0.9, hiDur: 0.035, hi: 4600, toneDur: 0.1, toneGain: 0.6, toneF: 205, toneF1: 75, tail: 0.26, tailGain: 0.12, tailF: 1300, tailF1: 450 }),
+    p90: gunshot({ dur: 0.09, gain: 0.6, filter: 'bandpass', f0: 2900, f1: 1100, q: 0.95, hiDur: 0.03, hiGain: 0.5, hi: 5600, toneDur: 0.075, toneGain: 0.5, toneF: 280, toneF1: 120, tail: 0.2, tailGain: 0.09, tailF: 1600, tailF1: 600 }),
+    deagle: gunshot({ dur: 0.24, gain: 1.0, filter: 'bandpass', f0: 2100, f1: 520, q: 0.9, hiDur: 0.055, hiGain: 0.9, hi: 4200, toneDur: 0.18, toneGain: 0.9, toneF: 185, toneF1: 55, tail: 0.5, tailGain: 0.2, tailF: 1000, tailF1: 240 }),
+    usp: gunshot({ dur: 0.13, gain: 0.7, filter: 'bandpass', f0: 2200, f1: 780, q: 0.9, hiDur: 0.03, hiGain: 0.6, hi: 4800, toneDur: 0.1, toneGain: 0.65, toneF: 230, toneF1: 85, tail: 0.22, tailGain: 0.1, tailF: 1200, tailF1: 420 }),
+    aa12: gunshot({ dur: 0.38, gain: 1.0, filter: 'lowpass', f0: 1700, f1: 110, q: 0.55, hiDur: 0.06, hiGain: 0.85, hi: 2500, toneDur: 0.32, toneGain: 1.0, toneF: 90, toneF1: 26, tail: 0.9, tailGain: 0.3, tailF: 520, tailF1: 100 }),
+    spas12: gunshot({ dur: 0.36, gain: 1.0, filter: 'lowpass', f0: 2100, f1: 130, q: 0.6, hiDur: 0.055, hiGain: 0.9, hi: 2800, toneDur: 0.3, toneGain: 1.0, toneF: 100, toneF1: 28, tail: 0.85, tailGain: 0.28, tailF: 600, tailF1: 120 }),
+    sks: gunshot({ dur: 0.22, gain: 0.9, filter: 'bandpass', f0: 1600, f1: 500, q: 0.8, hiDur: 0.05, hi: 3900, toneDur: 0.18, toneGain: 0.85, toneF: 170, toneF1: 52, tail: 0.55, tailGain: 0.22, tailF: 900, tailF1: 200 }),
+    qbu: gunshot({ dur: 0.3, gain: 1.0, filter: 'lowpass', f0: 2400, f1: 180, q: 0.6, hiDur: 0.06, hiGain: 0.9, hi: 3400, toneDur: 0.26, toneGain: 0.95, toneF: 125, toneF1: 32, tail: 0.75, tailGain: 0.26, tailF: 700, tailF1: 140 }),
+    rpk: gunshot({ dur: 0.2, gain: 0.9, filter: 'lowpass', f0: 1400, f1: 300, q: 0.7, hiDur: 0.045, hi: 3100, toneDur: 0.16, toneGain: 0.85, toneF: 130, toneF1: 40, tail: 0.46, tailGain: 0.2, tailF: 820, tailF1: 180 }),
+    mg4: gunshot({ dur: 0.17, gain: 0.95, filter: 'lowpass', f0: 1250, f1: 260, q: 0.7, hiDur: 0.04, hi: 3000, toneDur: 0.14, toneGain: 0.9, toneF: 118, toneF1: 36, tail: 0.42, tailGain: 0.21, tailF: 750, tailF1: 170 }),
+    m110: gunshot({ dur: 0.25, gain: 0.95, filter: 'bandpass', f0: 1500, f1: 420, q: 0.8, hiDur: 0.05, hi: 3700, toneDur: 0.21, toneGain: 0.9, toneF: 155, toneF1: 46, tail: 0.62, tailGain: 0.24, tailF: 850, tailF1: 190 }),
+    psg1: gunshot({ dur: 0.28, gain: 1.0, filter: 'bandpass', f0: 1800, f1: 380, q: 0.85, hiDur: 0.055, hiGain: 0.9, hi: 3900, toneDur: 0.24, toneGain: 0.95, toneF: 145, toneF1: 40, tail: 0.7, tailGain: 0.25, tailF: 780, tailF1: 160 }),
+    infect(d, t) {
+      tone(d, t, 0.22, 0.6, 'sawtooth', 180, 70);
+      noise(d, t, 0.16, 0.5, 'lowpass', 900, 180, 0.6);
+      tone(d, t + 0.04, 0.16, 0.3, 'square', 320, 140);
     },
     magOut(d, t) {
       noise(d, t, 0.06, 0.35, 'bandpass', 2500, null, 2);
@@ -235,9 +274,37 @@
     },
   };
 
+  /* 并发与枪声节流：混战中限制同时存活的音效调用，避免每帧创建大量音频节点 */
+  const voiceTimes = new Map();
+  const GUNSHOTS = new Set([
+    'ak47', 'm4a1', 'awm', 'mp5', 'g18', 'm870', 'vector', 'mk14', 'm249', 'svd',
+    'scar', 'g3', 'm24', 'barrett', 'ump45', 'p90', 'deagle', 'usp', 'aa12', 'spas12',
+    'sks', 'qbu', 'rpk', 'mg4', 'm110', 'psg1',
+  ]);
+  const MAX_VOICES = 24;
+  const GUNSHOT_GAP = 0.045;
+  function allowVoice(name) {
+    const now = ctx.currentTime;
+    // 每次都清理全部音效的过期记录，避免冷门音效的历史计数长期占用并发额度
+    let total = 0;
+    voiceTimes.forEach((arr) => {
+      while (arr.length && now - arr[0] > 1) arr.shift();
+      total += arr.length;
+    });
+    let times = voiceTimes.get(name);
+    if (!times) {
+      times = [];
+      voiceTimes.set(name, times);
+    }
+    if (GUNSHOTS.has(name) && times.length && now - times[times.length - 1] < GUNSHOT_GAP) return false;
+    if (total >= MAX_VOICES) return false;
+    times.push(now);
+    return true;
+  }
+
   /** 非空间音效（玩家自身） */
   A.play = function (name, vol, pitch) {
-    if (!ctx || !SOUNDS[name]) return;
+    if (!ctx || !SOUNDS[name] || !allowVoice(name)) return;
     const g = ctx.createGain();
     g.gain.value = vol == null ? 1 : vol;
     g.connect(master);
@@ -251,7 +318,7 @@
     const dz = z - listener.z;
     const dy = y - listener.y;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (dist > 95) return;
+    if (dist > 95 || !allowVoice(name)) return;
     const gain = (vol == null ? 1 : vol) / (1 + dist * 0.09);
     let pan = 0;
     if (dist > 0.5) {

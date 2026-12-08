@@ -37,6 +37,17 @@
   G.player = null;
   G.headshots = 0;
   G.earned = 0;
+  G.prepLeft = 0;
+  G.infectionStarted = false;
+  G.waveKills = 0;
+  G.waveTarget = 0;
+
+  /* ---------- 帧率监控与自动降档 ---------- */
+  const AUTO_FPS_MIN = 40;
+  let fpsFrames = 0;
+  let fpsAccum = 0;
+  let lowFpsSeconds = 0;
+  let autoQualityCooldown = 0;
 
   /* ---------- 模式 ---------- */
   /** 当前模式的能力开关，由 cfg.mode 决定 */
@@ -46,11 +57,15 @@
     return {
       id: id,
       teams: id !== 'ffa', // 是否有敌我阵营
-      respawn: id === 'respawn' || id === 'ffa', // 阵亡后是否复活
+      respawn: id === 'respawn' || id === 'ffa' || id.indexOf('infection') === 0, // 阵亡后是否复活
       ffa: id === 'ffa', // 个人竞技：各自为战
-      waves: id === 'survival', // 生存模式：波次敌人
+      waves: id === 'survival' || id === 'infection_defense', // 波次敌人
       bomb: id === 'bomb', // 爆破模式：回合制 C4
       wipeEnds: id === 'combat', // 一方全灭即分胜负
+      infection: id === 'infection_classic' || id === 'infection' || id === 'infection_defense',
+      infectionClassic: id === 'infection_classic',
+      infectionPlayer: id === 'infection',
+      infectionDefense: id === 'infection_defense',
       rules: FPS.MODE_RULES[id] || {},
     };
   }
@@ -75,6 +90,7 @@
   let composer = null;
   let gradePass = null;
   let vmPass = null;
+  let menuDisabledPasses = [];
   let sun = null;
   let sky = null;
 
@@ -143,6 +159,7 @@
 
   function buildComposer() {
     const t = TIERS[cfg.quality] || TIERS.ultra;
+    menuDisabledPasses = [];
     if (composer) {
       composer.passes.forEach((p) => p.dispose && p.dispose());
       composer.dispose();
@@ -167,14 +184,23 @@
         gtao.setSize = (w, h) => base(Math.max(1, Math.round(w * t.gtao)), Math.max(1, Math.round(h * t.gtao)));
       }
       composer.addPass(gtao);
+      menuDisabledPasses.push(gtao);
     }
     vmPass = new VmPass(G.weapons.vmScene, G.weapons.vmCamera);
     composer.addPass(vmPass);
-    if (t.bloom) composer.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.6, 1.4));
+    if (t.bloom) {
+      const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.6, 1.4);
+      composer.addPass(bloom);
+      menuDisabledPasses.push(bloom);
+    }
     composer.addPass(new THREE.OutputPass());
     gradePass = new THREE.ShaderPass(GradeShader);
     composer.addPass(gradePass);
-    if (t.smaa) composer.addPass(new THREE.SMAAPass());
+    if (t.smaa) {
+      const smaa = new THREE.SMAAPass();
+      composer.addPass(smaa);
+      menuDisabledPasses.push(smaa);
+    }
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(window.innerWidth, window.innerHeight);
   }
@@ -224,10 +250,14 @@
     sc.updateProjectionMatrix();
   }
 
-  /** 释放地图几何体（材质多为共享缓存，保留以免影响其他地图） */
+  /** 释放地图资源：几何体与材质均为每次建图独占；贴图来自 gfx.js 缓存，不在此释放 */
   function disposeMap(group) {
     group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (let i = 0; i < mats.length; i++) mats[i].dispose();
+      }
     });
   }
 
@@ -268,6 +298,7 @@
       sky: def.skyPreset,
     });
     G.scene.add(G.map.group);
+    G.map.detail.visible = (TIERS[cfg.quality] || TIERS.ultra).detail;
     G.grid = FPS.Nav.build(G.map.colliders, G.map.bounds, 0.5, 0.45);
     fitShadow();
     if (G.weapons) G.weapons.vmScene.environment = G.scene.environment;
@@ -286,11 +317,43 @@
     resize();
   }
 
+  /** 从本地设置恢复对局参数、鼠标灵敏度与主音量 */
+  function applySettings() {
+    const s = FPS.Store.settings();
+    for (const k in cfg) {
+      if (Object.prototype.hasOwnProperty.call(s, k)) cfg[k] = s[k];
+    }
+    FPS.PLAYER.sensitivity = s.sensitivity;
+    FPS.Audio.setVolume(s.volume);
+    MODE = resolveMode();
+  }
+
+  /** 把已加载的设置写回菜单滑块 */
+  function syncSettingsUI() {
+    const s = FPS.Store.settings();
+    const sens = $('sensRange');
+    const vol = $('volRange');
+    if (sens) {
+      sens.value = s.sensitivity;
+      $('sensVal').textContent = s.sensitivity.toFixed(4);
+    }
+    if (vol) {
+      vol.value = s.volume;
+      $('volVal').textContent = Math.round(s.volume * 100) + '%';
+    }
+  }
+
   /* ---------- 初始化 ---------- */
   G.init = function () {
+    // GtaoPass 依赖 three r187 的私有成员（_overrideVisibility / _visibilityCache），升级前务必回归验证
+    if (THREE.REVISION !== '187') {
+      console.warn('[FPS] three.js 版本为 r' + THREE.REVISION + '，本项目锁定 r187：GtaoPass 可能失效。');
+    }
     canvas = $('game');
+    applySettings();
     const q = new URLSearchParams(location.search).get('q');
     if (q && TIERS[q]) cfg.quality = q;
+    syncSettingsUI();
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, powerPreference: 'high-performance' });
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.95;
@@ -364,13 +427,29 @@
     document.querySelectorAll('[data-respawn]').forEach((el) => {
       el.classList.toggle('active', +el.dataset.respawn === cfg.respawnDelay);
     });
-    // 按模式隐藏不适用的选项
-    const rs = $('respawnRow');
-    if (rs) rs.classList.toggle('disabled', !MODE.respawn);
-    const tr = $('timeRow');
-    if (tr) tr.classList.toggle('disabled', MODE.bomb);
-    const pr = $('peopleRow');
-    if (pr) pr.classList.toggle('disabled', MODE.waves);
+    // 按模式标注选项适用性：文案与判定都来自 modeDetails，避免与实际规则脱节
+    const details = FPS.modeDetails(cfg.mode);
+    const applyCfg = (rowId, noteId, meta) => {
+      const row = $(rowId);
+      if (row) {
+        row.classList.toggle('disabled', meta.level === 'off');
+        row.classList.toggle('partial', meta.level === 'partial');
+      }
+      const note = $(noteId);
+      if (note) note.textContent = meta.level === 'on' ? '' : meta.note;
+    };
+    applyCfg('timeRow', 'timeNote', details.configs.time);
+    applyCfg('respawnRow', 'respawnNote', details.configs.respawn);
+    applyCfg('peopleRow', 'peopleNote', details.configs.people);
+    const rulesEl = $('modeRules');
+    if (rulesEl) {
+      rulesEl.innerHTML = details.rules
+        .map(
+          (r) =>
+            '<div><span class="k">' + r.k + '</span><span class="v' + (MODE.infection ? ' infected' : '') + '">' + r.v + '</span></div>'
+        )
+        .join('');
+    }
     const md = $('modeDesc');
     if (md) {
       const m = FPS.MODES.find((x) => x.id === cfg.mode);
@@ -379,6 +458,8 @@
     const def = FPS.MAPS.find((m) => m.id === cfg.map) || FPS.MAPS[0];
     const desc = $('mapDesc');
     if (desc) desc.textContent = def.desc;
+    // 菜单里改动的对局参数随每次刷新落盘；灵敏度/音量由滑块单独保存
+    FPS.Store.saveSettings(cfg);
     updateCoins();
   }
 
@@ -453,8 +534,10 @@
         FPS.Audio.play('ui', 0.8);
         fn();
       });
+    const cfgAllows = (key) => FPS.modeDetails(cfg.mode).configs[key].level !== 'off';
     document.querySelectorAll('[data-blue]').forEach((el) =>
       click(el, () => {
+        if (!cfgAllows('people')) return;
         cfg.blue = +el.dataset.blue;
         cfg.red = +el.dataset.red;
         renderMenu();
@@ -469,6 +552,8 @@
     document.querySelectorAll('[data-q]').forEach((el) =>
       click(el, () => {
         cfg.quality = el.dataset.q;
+        lowFpsSeconds = 0;
+        autoQualityCooldown = 10; // 手动选择后 10 秒内不自动降档
         applyQuality();
         renderMenu();
       })
@@ -482,6 +567,7 @@
     );
     document.querySelectorAll('[data-time]').forEach((el) =>
       click(el, () => {
+        if (!cfgAllows('time')) return;
         cfg.timeLimit = +el.dataset.time;
         renderMenu();
       })
@@ -494,13 +580,14 @@
     );
     document.querySelectorAll('[data-respawn]').forEach((el) =>
       click(el, () => {
-        if (!MODE.respawn) return;
+        if (!cfgAllows('respawn')) return;
         cfg.respawnDelay = +el.dataset.respawn;
         renderMenu();
       })
     );
     const step = (id, team, d) =>
       click($(id), () => {
+        if (!cfgAllows('people')) return;
         const next = cfg[team] + d;
         if (next < 1 || cfg.blue + cfg.red + d > R.maxTotal) return;
         cfg[team] = next;
@@ -515,6 +602,26 @@
     click($('btnMenu'), toMenu);
     click($('btnArmory'), openArmory);
     click($('btnArmoryBack'), closeArmory);
+
+    // 灵敏度与主音量：即时生效并持久化
+    const sens = $('sensRange');
+    if (sens) {
+      sens.addEventListener('input', () => {
+        const v = +sens.value;
+        $('sensVal').textContent = v.toFixed(4);
+        FPS.PLAYER.sensitivity = v;
+        FPS.Store.saveSettings({ sensitivity: v });
+      });
+    }
+    const vol = $('volRange');
+    if (vol) {
+      vol.addEventListener('input', () => {
+        const v = +vol.value;
+        $('volVal').textContent = Math.round(v * 100) + '%';
+        FPS.Audio.setVolume(v);
+        FPS.Store.saveSettings({ volume: v });
+      });
+    }
 
     // 武器库：槽位选择 / 购买 / 装备 / 卸下
     $('armory').addEventListener('click', (e) => {
@@ -597,6 +704,18 @@
   function bindInput() {
     window.addEventListener('keydown', (e) => {
       if (state !== 'playing') return;
+      if (e.code === 'KeyF' && !input.keys.KeyF) {
+        if (MODE.infectionPlayer && G.prepLeft > 0 && G.player.alive) {
+          G.player.infectionBoost = !G.player.infectionBoost;
+          FPS.Audio.play('ui', 0.9);
+          FPS.HUD.prompt(
+            G.player.infectionBoost
+              ? '已开启 · 按 F 键取消感染概率加成（50%） · ' + Math.ceil(G.prepLeft) + 's'
+              : '按 F 键增加自己被感染概率（50%） · ' + Math.ceil(G.prepLeft) + 's',
+            G.player.infectionBoost
+          );
+        }
+      }
       input.keys[e.code] = true;
       switch (e.code) {
         case 'Digit1':
@@ -678,7 +797,7 @@
   /* ---------- 对局生命周期 ---------- */
   function clearBots() {
     teardownBomb();
-    G.bots.forEach((b) => G.scene.remove(b.model.root));
+    G.bots.forEach((b) => b.model.dispose());
     G.bots = [];
     G.combatants = [];
   }
@@ -726,6 +845,14 @@
     } else {
       c.onSpawn();
     }
+    if (c.infected) {
+      if (c.isPlayer) {
+        G.weapons.setInfected(true);
+        c.weapon = FPS.INFECTED_WEAPON;
+      } else {
+        c.setInfected(true);
+      }
+    }
   }
 
   function startMatch() {
@@ -736,7 +863,23 @@
     clearBots();
     G.player = new FPS.Player(G);
     G.combatants.push(G.player);
-    if (MODE.waves) {
+    if (MODE.infection) {
+      // 感染模式：准备期内所有人都还是人类；玩家是否被感染由准备期 F 键与开局判定决定
+      G.player.team = FPS.TEAM_BLUE;
+      G.player.infected = false;
+      G.player.infectionBoost = false;
+      G.prepLeft = MODE.rules.prepTime;
+      G.infectionStarted = false;
+      G.weapons.setInfected(false);
+    }
+    if (MODE.infectionDefense) {
+      // 感染防守：玩家与 AI 队友守点，感染者按波次投放
+      for (let i = 0; i < cfg.blue - 1; i++) addBot(FPS.TEAM_BLUE, i);
+    } else if (MODE.infectionClassic || MODE.infectionPlayer) {
+      // 经典/可变感染：开局全员蓝队人类，准备期结束后随机挑选感染者
+      const total = cfg.blue - 1 + cfg.red;
+      for (let i = 0; i < total; i++) addBot(FPS.TEAM_BLUE, i);
+    } else if (MODE.waves) {
       // 生存模式：玩家独自作战，敌人由波次系统投放
       G.player.team = FPS.TEAM_BLUE;
     } else if (MODE.ffa) {
@@ -765,7 +908,9 @@
       G.wave = 0;
       G.wavesCleared = 0;
       G.waveActive = false;
-      G.waveBreak = 3;
+      G.waveBreak = MODE.infectionDefense ? G.prepLeft : 3;
+      G.waveKills = 0;
+      G.waveTarget = 0;
       G.botSeq = 0;
     }
     // 爆破模式：回合状态与场景道具
@@ -780,7 +925,11 @@
     resetInput();
     state = 'playing';
     last = performance.now();
-    FPS.HUD.banner(MODE.bomb ? '第 1 回合 · 进攻方安放 C4' : '战斗开始', '', 1.6);
+    FPS.HUD.banner(
+      MODE.bomb ? '第 1 回合 · 进攻方安放 C4' : MODE.infection ? '准备阶段 · 感染者即将出现' : '战斗开始',
+      MODE.infection ? 'danger' : '',
+      1.8
+    );
     requestLock();
   }
 
@@ -808,7 +957,13 @@
     for (let i = 0; i < count; i++) {
       const at = sorted[i % Math.max(1, sorted.length)];
       addBot(FPS.TEAM_RED, G.botSeq++);
-      spawn(G.bots[G.bots.length - 1], freeSpot(at.x, at.z, at.yaw));
+      const b = G.bots[G.bots.length - 1];
+      if (MODE.infectionDefense) b.setInfected(true);
+      spawn(b, freeSpot(at.x, at.z, at.yaw));
+    }
+    if (MODE.infectionDefense) {
+      G.waveTarget = count;
+      G.waveKills = 0;
     }
     G.waveActive = true;
     FPS.HUD.banner('第 ' + G.wave + ' 波来袭', 'danger', 2);
@@ -817,6 +972,23 @@
 
   function updateWaves(dt) {
     const rules = MODE.rules;
+    if (MODE.infectionDefense) {
+      if (G.prepLeft > 0) return;
+      if (!G.waveActive) {
+        G.waveBreak -= dt;
+        if (G.waveBreak <= 0) spawnWave();
+        return;
+      }
+      if (G.waveKills >= G.waveTarget) {
+        G.waveActive = false;
+        G.wavesCleared = G.wave;
+        G.waveBreak = rules.breakTime;
+        clearInfectedBots();
+        FPS.HUD.banner('第 ' + G.wave + ' 波感染体肃清', 'good', 2);
+        FPS.Audio.play('start', 0.8);
+      }
+      return;
+    }
     if (!G.waveActive) {
       G.waveBreak -= dt;
       if (G.waveBreak <= 0) spawnWave();
@@ -834,12 +1006,108 @@
     }
   }
 
+  /* ---------- 感染模式 ---------- */
+  /** 将参战者转为感染者；attacker 为空表示开局随机变身 */
+  G.infectCombatant = function (victim, attacker) {
+    if (!victim || victim.infected || !victim.alive) return false;
+    if (G.prepLeft > 0 && attacker) return false;
+    victim.infected = true;
+    victim.team = FPS.TEAM_RED;
+    victim.health = P.health;
+    victim.alive = true;
+    victim.spawnProtect = 0;
+    victim.respawnTimer = 0;
+    victim.deaths++;
+    if (victim.isPlayer) {
+      G.weapons.setInfected(true);
+    } else {
+      victim.setInfected(true);
+      victim.model.revive();
+    }
+    if (attacker) {
+      attacker.kills++;
+      G.score[attacker.team]++;
+      FPS.HUD.killFeed(attacker.name, victim.name, FPS.INFECTED_WEAPON.name, false, attacker.team, victim.team);
+      if (attacker.isPlayer) {
+        FPS.Audio.play('kill', 0.9);
+        FPS.HUD.killPopup(victim.name, false);
+      }
+    }
+    FPS.Audio.play('infect', 0.9);
+    FPS.HUD.banner(victim.isPlayer ? '你被感染了！' : victim.name + ' 被感染', 'danger', 1.8);
+    return true;
+  };
+
+  /** 玩家感染体近战：命中最近的可见人类 */
+  G.playerMelee = function () {
+    const p = G.player;
+    if (!p.infected || !p.alive || G.prepLeft > 0) return false;
+    const dir = p.aimDir(_m);
+    const ox = p.pos.x;
+    const oy = p.pos.y + P.eye;
+    const oz = p.pos.z;
+    let target = null;
+    let best = Infinity;
+    for (let i = 0; i < G.combatants.length; i++) {
+      const c = G.combatants[i];
+      if (!c.alive || c.infected || !G.hostile(c, p)) continue;
+      const dx = c.pos.x - ox;
+      const dy = c.pos.y + 1.1 - oy;
+      const dz = c.pos.z - oz;
+      const along = dx * dir.x + dy * dir.y + dz * dir.z;
+      if (along < 0 || along > FPS.INFECTION_RULES.meleeRange) continue;
+      const d = Math.hypot(dx, dz);
+      if (d > FPS.INFECTION_RULES.meleeRange || d >= best) continue;
+      if (!FPS.Physics.los(ox, oy, oz, c.pos.x, c.pos.y + 1.1, c.pos.z, G.map.colliders)) continue;
+      best = d;
+      target = c;
+    }
+    return target ? G.infectCombatant(target, p) : false;
+  };
+
+  /** 准备期结束：随机挑选首名感染者；玩家按 F 时以 50% 概率直接被选中 */
+  function beginInfection() {
+    if (G.infectionStarted) return;
+    G.infectionStarted = true;
+    G.prepLeft = 0;
+    if (MODE.infectionDefense) {
+      G.waveBreak = 0; // 准备期结束时立即投放第一波
+      FPS.HUD.banner('感染者来袭', 'danger', 2);
+      return;
+    }
+    let chosen = null;
+    if (MODE.infectionPlayer && G.player.infectionBoost && Math.random() < MODE.rules.boostChance) {
+      chosen = G.player;
+    }
+    if (!chosen) {
+      const pool = G.combatants.filter((c) => !c.infected && !(MODE.infectionClassic && c.isPlayer));
+      chosen = pool[Math.floor(Math.random() * pool.length)];
+    }
+    if (chosen) G.infectCombatant(chosen, null);
+    FPS.HUD.banner(
+      chosen ? (chosen.isPlayer ? '你成为首名感染者！' : chosen.name + ' 成为首名感染者') : '感染者出现',
+      'danger',
+      2.2
+    );
+  }
+
+  function clearInfectedBots() {
+    for (let i = G.bots.length - 1; i >= 0; i--) {
+      const b = G.bots[i];
+      if (!b.infected) continue;
+      b.model.dispose();
+      G.bots.splice(i, 1);
+      const ci = G.combatants.indexOf(b);
+      if (ci >= 0) G.combatants.splice(ci, 1);
+    }
+  }
+
   /** 清掉上一波阵亡的 Bot：避免模型与角色列表无限累积（雷达、计分板与性能都受影响） */
   function clearFallenBots() {
     for (let i = G.bots.length - 1; i >= 0; i--) {
       const b = G.bots[i];
       if (b.alive) continue;
-      G.scene.remove(b.model.root);
+      b.model.dispose();
       G.bots.splice(i, 1);
       const ci = G.combatants.indexOf(b);
       if (ci >= 0) G.combatants.splice(ci, 1);
@@ -1070,11 +1338,23 @@
     }
   }
 
+  /** 感染模式结算：humansWin 是否人类阵营获胜 */
+  function endInfection(humansWin, humans, infected) {
+    const p = G.player;
+    const playerWin = humansWin === !p.infected;
+    endMatch(playerWin ? 0 : 1, {
+      title: humansWin ? '人类幸存' : '感染蔓延',
+      cls: playerWin ? 'win' : 'lose',
+      scoreHtml: '人类 <b>' + humans + '</b> · 感染 <b>' + infected + '</b>',
+      list: G.combatants,
+    });
+  }
+
   /** 生存模式结算 */
   function endSurvival(success) {
     const cleared = G.wavesCleared;
     endMatch(success ? 0 : -1, {
-      title: success ? '生存成功' : '生存结束',
+      title: MODE.infectionDefense ? (success ? '防守成功' : '防守失败') : success ? '生存成功' : '生存结束',
       cls: success ? 'win' : 'lose',
       scoreHtml: '存活 ' + FPS.U.fmtTime(Math.max(0, cfg.timeLimit - G.timeLeft)) + ' · 肃清 ' + cleared + ' 波',
       list: [G.player],
@@ -1165,6 +1445,7 @@
 
   G.damage = function (victim, attacker, amount, zone, px, py, pz, dx, dy, dz) {
     if (!victim.alive || victim.spawnProtect > 0) return;
+    if (MODE.infection && G.prepLeft > 0) return;
     const head = zone === 'head';
     if (!attacker.isPlayer && victim.isPlayer) amount *= G.diff.damageMul;
     victim.health -= amount;
@@ -1183,12 +1464,13 @@
     victim.health = 0;
     victim.alive = false;
     victim.deaths++;
-    victim.respawnTimer = MODE.respawn ? cfg.respawnDelay : Infinity;
+    victim.respawnTimer = MODE.respawn ? (victim.infected ? FPS.INFECTION_RULES.infectedRespawn : cfg.respawnDelay) : Infinity;
     victim.killedBy = attacker.name;
     attacker.kills++;
     if (head && attacker.isPlayer) G.headshots++;
     // 个人竞技不记队伍比分，改用个人击杀数排名
     if (!MODE.ffa) G.score[attacker.team]++;
+    if (victim.infected && MODE.infectionDefense) G.waveKills++;
     if (victim.model) victim.model.die();
     FPS.HUD.killFeed(attacker.name, victim.name, attacker.weapon.name, head, attacker.team, victim.team);
     if (attacker.isPlayer) {
@@ -1208,9 +1490,14 @@
 
     p.update(dt, input);
     G.camera.updateMatrixWorld();
-    p.weapon = G.weapons.def;
+    p.weapon = p.infected ? FPS.INFECTED_WEAPON : G.weapons.def;
     if (p.alive) p.spawnProtect = Math.max(0, p.spawnProtect - dt);
     G.weapons.update(dt, input);
+
+    if (MODE.infection && G.prepLeft > 0) {
+      G.prepLeft = Math.max(0, G.prepLeft - dt);
+      if (G.prepLeft <= 0) beginInfection();
+    }
 
     for (let i = 0; i < G.bots.length; i++) G.bots[i].update(dt);
 
@@ -1234,10 +1521,10 @@
     }
     FPS.HUD.respawn(respawnText);
 
-    // 生存模式：波次推进；玩家阵亡即结束本局
+    // 生存类模式：波次推进；普通生存模式玩家阵亡即结束，感染防守按复活时间重生
     if (MODE.waves) {
       updateWaves(dt);
-      if (!p.alive) {
+      if (!MODE.infectionDefense && !p.alive) {
         G.deathEndT += dt;
         if (G.deathEndT > 1.2) {
           endSurvival(false);
@@ -1260,6 +1547,22 @@
       } else {
         FPS.HUD.prompt('');
       }
+    } else if (MODE.infection) {
+      if (G.prepLeft > 0) {
+        const sec = Math.ceil(G.prepLeft);
+        if (MODE.infectionPlayer) {
+          FPS.HUD.prompt(
+            G.player.infectionBoost
+              ? '已开启 · 按 F 键取消感染概率加成（50%） · ' + sec + 's'
+              : '按 F 键增加自己被感染概率（50%） · ' + sec + 's',
+            G.player.infectionBoost
+          );
+        } else {
+          FPS.HUD.prompt('准备阶段 · 感染者将在 ' + sec + 's 后出现', true);
+        }
+      } else {
+        FPS.HUD.prompt('');
+      }
     } else {
       FPS.HUD.prompt('');
     }
@@ -1276,6 +1579,20 @@
       }
       if (blue === 0 || red === 0) {
         endMatch(blue === 0 && red === 0 ? -1 : blue === 0 ? 1 : 0);
+      }
+    }
+
+    // 感染模式：所有人类都被感染后，感染方获胜
+    if (MODE.infection && !MODE.infectionDefense && G.infectionStarted) {
+      let humans = 0;
+      let infected = 0;
+      for (let i = 0; i < G.combatants.length; i++) {
+        if (G.combatants[i].infected) infected++;
+        else humans++;
+      }
+      if (humans === 0) {
+        endInfection(false, humans, infected);
+        return;
       }
     }
 
@@ -1314,6 +1631,14 @@
           cls: winner === 0 ? 'win' : winner === 1 ? 'lose' : 'draw',
           scoreHtml: '你的击杀 <b>' + me.kills + '</b> · 榜首 ' + top.kills,
         });
+      } else if (MODE.infection && !MODE.infectionDefense) {
+        let humans = 0;
+        let infected = 0;
+        for (let i = 0; i < G.combatants.length; i++) {
+          if (G.combatants[i].infected) infected++;
+          else humans++;
+        }
+        endInfection(humans > 0, humans, infected);
       } else if (MODE.waves) {
         endSurvival(true);
       } else {
@@ -1322,8 +1647,40 @@
     }
   }
 
+  /** 每秒统计一次帧率；连续 3 秒低于 40fps 则自动降一档，10 秒冷却避免反复抖动 */
+  function trackPerformance(dt) {
+    if (state !== 'playing') return;
+    fpsFrames++;
+    fpsAccum += dt;
+    if (fpsAccum < 1) return;
+    const fps = fpsFrames / fpsAccum;
+    fpsFrames = 0;
+    fpsAccum = 0;
+    if (autoQualityCooldown > 0) {
+      autoQualityCooldown--;
+      return;
+    }
+    if (fps >= AUTO_FPS_MIN) {
+      lowFpsSeconds = 0;
+      return;
+    }
+    lowFpsSeconds++;
+    if (lowFpsSeconds < 3) return;
+    lowFpsSeconds = 0;
+    const order = FPS.QUALITY_ORDER;
+    const i = order.indexOf(cfg.quality);
+    if (i <= 0) return;
+    cfg.quality = order[i - 1];
+    applyQuality(); // 同步 detail.visible、阴影、后期管线与分辨率
+    FPS.Store.saveSettings({ quality: cfg.quality });
+    autoQualityCooldown = 10;
+    FPS.HUD.banner('帧率偏低，画质已调至「' + TIERS[cfg.quality].label + '」', 'good', 2.5);
+  }
+
   function render() {
     if (vmPass) vmPass.enabled = state !== 'menu';
+    // 菜单只做轻量后期，暂停时由 loop 整体跳过渲染
+    for (let i = 0; i < menuDisabledPasses.length; i++) menuDisabledPasses[i].enabled = state !== 'menu';
     sky.position.copy(G.camera.position);
     sky.material.uniforms.uTime.value = G.clock;
     if (gradePass) gradePass.uniforms.uTime.value = G.clock;
@@ -1335,6 +1692,7 @@
     const dt = Math.min(0.033, Math.max(0, (t - last) / 1000));
     last = t;
     G.clock += dt;
+    trackPerformance(dt);
     if (state === 'playing') {
       update(dt);
     } else if (state === 'menu') {
@@ -1346,7 +1704,8 @@
       G.map.update(G.clock);
       E.update(dt);
     }
-    render();
+    // 暂停画面完全静止，无需重复渲染（DOM 暂停层已覆盖）
+    if (state !== 'paused') render();
   }
 
   /* ---------- 调试钩子 ---------- */

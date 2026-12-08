@@ -12,6 +12,7 @@
   const dirs = [];
   const feed = [];
   let radarCtx = null;
+  let radarAcc = 0;
   let popupLife = 0;
   let bannerLife = 0;
   const cache = {};
@@ -63,7 +64,8 @@
   };
 
   H.reset = function (cfg) {
-    cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = cache.target = cache.bombOn = null;
+    cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = cache.target = cache.bombOn = cache.gap = cache.vig = cache.inf = null;
+    radarAcc = 0;
     const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
     H.timeLabel = opt ? opt.label : Math.round(cfg.timeLimit / 60) + ' 分钟';
     H.buildBags();
@@ -99,6 +101,15 @@
       }
       return { l: p.kills, r: lead.kills, ln: '你', rn: lead === p ? '榜首' : lead.name };
     }
+    if (mode.infection && !mode.infectionDefense) {
+      let humans = 0;
+      let infected = 0;
+      for (let i = 0; i < g.combatants.length; i++) {
+        if (g.combatants[i].infected) infected++;
+        else humans++;
+      }
+      return { l: humans, r: infected, ln: '人类', rn: '感染' };
+    }
     if (mode.waves) return { l: g.wave || 0, r: p ? p.kills : 0, ln: '波次', rn: '击杀' };
     if (mode.bomb) {
       const b = g.bomb || { score: [0, 0] };
@@ -113,6 +124,7 @@
     if (!mode) return '';
     const m = FPS.MODES.find((x) => x.id === mode.id);
     const label = m ? m.label : '';
+    if (mode.infection && g.prepLeft > 0) return label + ' · 准备 ' + Math.ceil(g.prepLeft) + 's';
     if (mode.waves) return label + ' · 第 ' + (g.wave || 0) + ' 波';
     if (mode.bomb) return label + ' · 第 ' + ((g.bomb && g.bomb.round) || 1) + ' 回合';
     return label + ' · ' + (H.timeLabel || '');
@@ -213,7 +225,11 @@
     // 准星：间距随扩散变化，开镜或阵亡时隐藏
     const scoped = w.scopeT > 0.5;
     const gap = Math.max(3, Math.tan(w.spreadDeg() * DEG) * (window.innerHeight / 2) / Math.tan(cam.fov * DEG / 2));
-    els.crosshair.style.setProperty('--gap', gap.toFixed(1) + 'px');
+    const gapKey = gap.toFixed(1) + 'px';
+    if (cache.gap !== gapKey) {
+      cache.gap = gapKey;
+      els.crosshair.style.setProperty('--gap', gapKey);
+    }
     const chOpacity = !p.alive || scoped ? '0' : '1';
     if (cache.ch !== chOpacity) {
       cache.ch = chOpacity;
@@ -233,16 +249,25 @@
     // 武器与弹药
     const b = w.bag;
     const reloading = w.reloadT >= 0;
-    const wkey = w.bags.map((x) => x.def.id).join(',') + '|' + w.cur + '|' + b.ammo + '|' + b.reserve + '|' + reloading;
+    const wkey =
+      (p.infected ? 'infected' : w.bags.map((x) => x.def.id).join(',')) +
+      '|' + w.cur + '|' + b.ammo + '|' + b.reserve + '|' + reloading;
     if (wkey !== cache.wkey) {
       cache.wkey = wkey;
-      els.weaponName.textContent = b.def.name + ' · ' + b.def.cls;
-      els.ammoMag.textContent = reloading ? '换弹中' : b.ammo;
-      els.ammoReserve.textContent = '/ ' + b.reserve;
-      els.ammoMag.classList.toggle('empty', !reloading && b.ammo <= Math.ceil(b.def.magSize * 0.2));
+      if (p.infected) {
+        els.weaponName.textContent = FPS.INFECTED_WEAPON.name + ' · ' + FPS.INFECTED_WEAPON.cls;
+        els.ammoMag.textContent = '近战';
+        els.ammoReserve.textContent = '';
+        els.ammoMag.classList.remove('empty');
+      } else {
+        els.weaponName.textContent = b.def.name + ' · ' + b.def.cls;
+        els.ammoMag.textContent = reloading ? '换弹中' : b.ammo;
+        els.ammoReserve.textContent = '/ ' + b.reserve;
+        els.ammoMag.classList.toggle('empty', !reloading && b.ammo <= Math.ceil(b.def.magSize * 0.2));
+      }
       const nodes = els.bags.children;
       for (let i = 0; i < nodes.length; i++) {
-        nodes[i].classList.toggle('active', +nodes[i].dataset.slot === b.slot);
+        nodes[i].classList.toggle('active', !p.infected && +nodes[i].dataset.slot === b.slot);
       }
     }
 
@@ -293,7 +318,11 @@
     // 受击红屏 + 低血量脉动
     H.vignette = Math.max(0, H.vignette - dt * 1.6);
     const low = p.alive && p.health <= 30 ? 0.32 + 0.14 * Math.sin(game.time * 5) : 0;
-    els.dmgVignette.style.opacity = Math.max(H.vignette, low).toFixed(2);
+    const vigKey = Math.max(H.vignette, low).toFixed(2);
+    if (cache.vig !== vigKey) {
+      cache.vig = vigKey;
+      els.dmgVignette.style.opacity = vigKey;
+    }
 
     // 伤害数字
     for (let i = 0; i < floaters.length; i++) {
@@ -342,7 +371,12 @@
       }
     }
 
-    drawRadar();
+    // 雷达约 30Hz 刷新，避免每帧重绘 canvas
+    radarAcc += dt;
+    if (radarAcc >= 1 / 30) {
+      radarAcc = 0;
+      drawRadar();
+    }
   };
 
   /* ---------- 雷达 ---------- */
