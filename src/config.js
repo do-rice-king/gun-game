@@ -464,7 +464,7 @@
   FPS.BAG_SLOTS = 5;
 
   /** 金币：击杀 / 爆头击杀 / 胜负结算 / 生存波次，start 为新存档初始金币 */
-  FPS.ECONOMY = { start: 600, kill: 10, headshot: 5, win: 60, draw: 30, lose: 20, wave: 15 };
+  FPS.ECONOMY = { start: 999999, kill: 10, headshot: 5, win: 60, draw: 30, lose: 20, wave: 15 };
 
   /** 可选对局时长（秒） */
   FPS.TIME_OPTIONS = [
