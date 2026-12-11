@@ -90,8 +90,9 @@
 
     /* ---- 贴图 ---- */
     const texCache = {};
-    function texture(index, srgb) {
-      const key = index + '|' + (srgb ? 's' : 'l');
+    function texture(index, srgb, channel) {
+      const ch = channel || 0;
+      const key = index + '|' + (srgb ? 's' : 'l') + '|' + ch;
       if (texCache[key]) return texCache[key];
       const td = json.textures[index];
       const img = json.images[td.source];
@@ -101,13 +102,16 @@
       tex.flipY = false;
       tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       tex.anisotropy = 4;
+      if (ch) tex.channel = ch;
       texCache[key] = tex;
       return tex;
     }
+    const texCoordOf = (info) => (info && info.texCoord ? info.texCoord : 0);
 
     /* ---- 材质 ---- */
     const mats = (json.materials || []).map((m) => {
       const p = m.pbrMetallicRoughness || {};
+      const alphaMode = m.alphaMode || 'OPAQUE';
       const mat = new THREE.MeshStandardMaterial({
         color: p.baseColorFactor ? new THREE.Color().setRGB(p.baseColorFactor[0], p.baseColorFactor[1], p.baseColorFactor[2]) : 0xffffff,
         metalness: p.metallicFactor == null ? 1 : p.metallicFactor,
@@ -115,18 +119,41 @@
         side: m.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
       });
       mat.name = m.name || '';
-      if (p.baseColorTexture) mat.map = texture(p.baseColorTexture.index, true);
+      if (p.baseColorTexture) mat.map = texture(p.baseColorTexture.index, true, texCoordOf(p.baseColorTexture));
       if (p.metallicRoughnessTexture) {
-        const t = texture(p.metallicRoughnessTexture.index, false);
+        const t = texture(p.metallicRoughnessTexture.index, false, texCoordOf(p.metallicRoughnessTexture));
         mat.metalnessMap = t;
         mat.roughnessMap = t;
       }
       if (m.normalTexture) {
-        mat.normalMap = texture(m.normalTexture.index, false);
+        mat.normalMap = texture(m.normalTexture.index, false, texCoordOf(m.normalTexture));
         const s = m.normalTexture.scale == null ? 1 : m.normalTexture.scale;
         mat.normalScale.set(s, s);
       }
-      if (m.emissiveFactor) mat.emissive = new THREE.Color().setRGB(m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2]);
+      // 环境光遮蔽：让缝隙、凹槽变暗，模拟原模型的体积感
+      if (m.occlusionTexture) {
+        mat.aoMap = texture(m.occlusionTexture.index, false, texCoordOf(m.occlusionTexture));
+        mat.aoMapIntensity = m.occlusionTexture.strength == null ? 1 : m.occlusionTexture.strength;
+      }
+      // glTF 的 emissive 是 factor × 贴图；不少 Sketchfab 模型把 factor 写成 [1,1,1]
+      // 并配一张近乎全黑的自发光遮罩。若只应用 factor、或贴图未就绪，整把枪会被烧成纯白。
+      if (m.emissiveTexture) mat.emissiveMap = texture(m.emissiveTexture.index, true, texCoordOf(m.emissiveTexture));
+      if (m.emissiveFactor) {
+        const e = m.emissiveFactor;
+        // 没有自发光贴图时，纯白 factor 等同于整物体白色自发光，直接用黑色兜底
+        if (!m.emissiveTexture && e[0] > 0.99 && e[1] > 0.99 && e[2] > 0.99) mat.emissive.setRGB(0, 0, 0);
+        else mat.emissive.setRGB(e[0], e[1], e[2]);
+      }
+      const ext = m.extensions || {};
+      if (ext.KHR_materials_emissive_strength && ext.KHR_materials_emissive_strength.emissiveStrength != null) {
+        mat.emissiveIntensity = ext.KHR_materials_emissive_strength.emissiveStrength;
+      }
+      if (alphaMode === 'MASK') {
+        mat.alphaTest = m.alphaCutoff == null ? 0.5 : m.alphaCutoff;
+      } else if (alphaMode === 'BLEND') {
+        mat.transparent = true;
+        mat.depthWrite = false;
+      }
       return mat;
     });
 
@@ -134,7 +161,8 @@
     function geometry(prim) {
       const g = new THREE.BufferGeometry();
       for (const key in prim.attributes) {
-        const name = key === 'POSITION' ? 'position' : key === 'NORMAL' ? 'normal' : key === 'TEXCOORD_0' ? 'uv' : key === 'COLOR_0' ? 'color' : null;
+        const name = key === 'POSITION' ? 'position' : key === 'NORMAL' ? 'normal'
+          : key === 'TEXCOORD_0' ? 'uv' : key === 'TEXCOORD_1' ? 'uv1' : key === 'COLOR_0' ? 'color' : null;
         if (!name) continue;
         g.setAttribute(name, new THREE.BufferAttribute(floatArray(accessor(prim.attributes[key])), name === 'color' && NUM[json.accessors[prim.attributes[key]].type] === 4 ? 4 : NUM[json.accessors[prim.attributes[key]].type]));
       }
@@ -142,18 +170,32 @@
       if (!g.getAttribute('normal')) g.computeVertexNormals();
       return g;
     }
+    /** 顶点色是材质级开关，带 COLOR_0 的图元需要独立的材质实例 */
+    function materialFor(p) {
+      const base = p.material == null ? mats[0] : mats[p.material];
+      if (!base) return base;
+      if (p.attributes.COLOR_0) {
+        if (!base.__vcMat) {
+          base.__vcMat = base.clone();
+          base.__vcMat.vertexColors = true;
+          base.__vcMat.name = base.name;
+        }
+        return base.__vcMat;
+      }
+      return base;
+    }
     function meshObject(mi, name) {
       const def = json.meshes[mi];
       if (def.primitives.length === 1) {
         const p = def.primitives[0];
-        const mesh = new THREE.Mesh(geometry(p), p.material == null ? mats[0] : mats[p.material]);
+        const mesh = new THREE.Mesh(geometry(p), materialFor(p));
         mesh.name = name || def.name || '';
         return mesh;
       }
       const group = new THREE.Group();
       group.name = name || def.name || '';
       def.primitives.forEach((p, i) => {
-        const mesh = new THREE.Mesh(geometry(p), p.material == null ? mats[0] : mats[p.material]);
+        const mesh = new THREE.Mesh(geometry(p), materialFor(p));
         mesh.name = (name || def.name || 'part') + '_' + i;
         group.add(mesh);
       });

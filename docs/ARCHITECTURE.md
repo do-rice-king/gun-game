@@ -152,6 +152,7 @@ DOMContentLoaded
 
 ### 4.3.1 `glb.js` / `gunassets.js` / `guns.js` — 枪械资产
 - `FPS.GLB.parse(ArrayBuffer)` 解析 glTF 2.0 子集（静态网格 + PBR 贴图 + 节点层级），贴图以 data URI 内嵌，无需 `GLTFLoader`、ESM 或 HTTP，因此 `file://` 双击可用。
+- 材质支持：baseColor / metallicRoughness / normal / occlusion（AO）/ emissive + `KHR_materials_emissive_strength`，以及 alphaMode（MASK/BLEND）、`TEXCOORD_1`、`COLOR_0` 顶点色。**emissive 必须按「factor × 贴图」处理**：若只应用 `emissiveFactor`（不少 Sketchfab 模型写 `[1,1,1]`）而不加载那张近乎全黑的 `emissiveTexture`，整把枪会被烧成纯白（曾影响 M870/SPAS12、MP5/Vector/UMP45、Deagle）。
 - `FPS.GunAssets` 是 13 个唯一 GLB 的 base64；`FPS.Guns.MODEL_MAP` 把 26 把游戏武器映射到这些模型，多把枪共用同一模型以控制体积。
 - `FPS.Guns.instantiate()` 返回与原 `buildGun` 相同的 `{ group, muzzle, mag, handZ }` 契约；`body/magazine/bolt` 节点保留，换弹与枪口火光接口不变。
 - 素材授权见 `docs/ASSET_CREDITS.md`（CC0 + CC BY 4.0，需保留署名）。
@@ -474,9 +475,9 @@ toMenu()                             game.js:1088
 
 ### 9.6 感染模式与扩充武器
 24. 感染模式共 3 个 id：`infection_classic` / `infection` / `infection_defense`。`resolveMode()` 产出 `infection` / `infectionClassic` / `infectionPlayer` / `infectionDefense` 开关；所有判断应读 `MODE.*`。
-25. 感染流程：统一 15 秒准备期（`G.prepLeft`）→ `beginInfection()` 选人 → `G.infectCombatant()` 改阵营/武器/模型。仅 `infection` 模式读 `G.player.infectionBoost`，F 键可在准备期反复切换，命中概率 50%（`FPS.INFECTION_RULES.boostChance`）。经典感染的候选池排除玩家。
-26. 感染体是独立能力状态 `c.infected`，不是普通武器：玩家侧由 `Weapons.setInfected()` 切到利爪视图，Bot 侧由 `Bot.setInfected()` 换阵营/模型/近战 AI。普通枪击死亡仍走 `G.kill()`，感染体复活固定 1 秒；人类使用菜单复活时间。
-27. 感染防守复用 `MODE.waves` 的波次调度，但清波条件是 `G.waveKills >= G.waveTarget`（不是“当前存活数为 0”，因为感染体会 1 秒复活）；人类队友按 `cfg.blue - 1` 生成。
+25. 感染流程：统一 15 秒准备期（`G.prepLeft`）→ `beginInfection()` 选人 → `G.infectCombatant()` 改阵营/武器/模型。仅 `infection` 模式读 `G.player.infectionBoost`：准备期按 F 是**一次性承诺**（必定成为首名感染者，不可取消），不按则玩家被排除出首名抽取池；初始感染者数量读 `MODE.rules.initialInfected`。经典感染候选池排除玩家。
+26. 感染体是独立能力状态 `c.infected`，不是普通武器：玩家侧由 `Weapons.setInfected()` 切到利爪视图，Bot 侧由 `Bot.setInfected()` 换阵营/模型/近战 AI。感染体被枪杀走 `G.kill()`，复活固定 `FPS.INFECTION_RULES.infectedRespawn`（4 秒）且**不给出生保护**；人类被近战命中是「转化」而非死亡（`infectCombatant()` 直接 `alive=true`），不走菜单复活时间，因此三个感染模式的 `respawn` 配置标为 `off`。转化不再满血，保留当前血量（下限 45）。胜负只统计存活人类。
+27. 感染防守复用 `MODE.waves` 的波次调度，清波条件是 `G.waveKills >= G.waveTarget`；人类队友按 `cfg.blue - 1` 生成，每名人类有 `humanRevives`（2 次）倒地机会，用完才真正转化；所有人类被感染/阵亡即判负，时间到仍判防守成功。
 28. 武器从 10 把扩到 26 把。新增 16 把都在 `config.js` 的 `FPS.WEAPONS` / `FPS.WEAPON_ORDER`，外形由 `gfx.js` 的 `EXTRA_GUNS` 参数表程序化生成，枪声由 `audio.js` 的 `gunshot(o)` 工厂按参数合成。新增武器均为付费，初始背包不变。
 
 ---
