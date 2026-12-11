@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>团队竞技场 · Three.js FPS</title>
+  <link rel="icon" href="data:," />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -125,6 +126,31 @@
     #healthBox.low #healthNum { color: #ff6b5c; }
     #healthBox.low #healthBar { background: #ff4d3d; }
 
+    /* ---------- 战绩面板（按住 Tab） ---------- */
+    #scoreboard {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      min-width: 460px; max-width: 90vw; padding: 16px 20px 12px;
+      background: rgba(10, 18, 28, .88); border: 1px solid rgba(255, 255, 255, .14); border-radius: 8px;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, .55);
+    }
+    #scoreboard .sbTitle {
+      display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px;
+      font-size: 15px; font-weight: 700; letter-spacing: 3px;
+    }
+    #scoreboard .sbTitle em { font-style: normal; font-size: 12px; font-weight: 400; letter-spacing: 1px; opacity: .65; }
+    #scoreboard .sbTeam { margin: 8px 0 4px; font-size: 12px; letter-spacing: 2px; opacity: .8; }
+    .sbTable { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .sbTable th { padding: 4px 8px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); }
+    .sbTable td { padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+    .sbTable td.num { text-align: right; font-variant-numeric: tabular-nums; width: 52px; }
+    .sbTable tr.me td { background: rgba(255, 209, 102, .12); font-weight: 700; }
+    .sbTable tr.me td:first-child { box-shadow: inset 3px 0 0 #ffd166; }
+    .sbTable tr.dead td { opacity: .5; }
+    .sbTable .tag { margin-left: 6px; padding: 1px 5px; font-size: 11px; border-radius: 3px; background: rgba(255, 255, 255, .1); }
+    .sbTable .tag.inf { background: rgba(255, 90, 72, .25); color: #ffb3a6; }
+    .sbTable .tag.human { background: rgba(77, 155, 255, .22); color: #a9d6ff; }
+    #scoreboard .sbFoot { margin-top: 10px; font-size: 12px; opacity: .6; display: flex; justify-content: space-between; gap: 12px; }
+
     #weaponBox {
       position: absolute; right: 24px; bottom: 22px; min-width: 270px; padding: 10px 14px; text-align: right;
       background: rgba(10, 18, 28, .68); border-right: 4px solid #ffd166; border-radius: 4px;
@@ -221,6 +247,11 @@
     #pause { cursor: pointer; }
     #pause .panel { width: auto; text-align: center; }
     #pause p { margin-top: 8px; opacity: .7; }
+
+    /* Esc 选项面板 */
+    #options .panel { width: min(480px, 92vw); }
+    #options h1 { font-size: 26px; letter-spacing: 6px; }
+    #options .keys { font-size: 12px; opacity: .6; }
 
     #endTitle { font-size: 54px; letter-spacing: 10px; text-align: center; }
     #endTitle.win { color: #ffd166; }
@@ -324,6 +355,11 @@
       <div><span id="ammoMag">30</span><span id="ammoReserve">/ 90</span></div>
       <div id="bags"></div>
     </div>
+    <div id="scoreboard" class="hidden">
+      <div class="sbTitle">本局战绩 <em id="sbMode"></em></div>
+      <div id="sbBody"></div>
+      <div class="sbFoot"><span id="sbFootL"></span><span id="sbFootR"></span></div>
+    </div>
   </div>
 
   <!-- 开始界面 -->
@@ -343,6 +379,7 @@
           <button class="chip" data-map="ring">环形雷达站</button>
           <button class="chip" data-map="canyon">峡谷矿道</button>
           <button class="chip" data-map="plant">装配厂房</button>
+          <button class="chip" data-map="dust2">沙漠二号</button>
         </div>
         <div class="hint" id="mapDesc">货轮甲板 · 集装箱纵横</div>
       </div>
@@ -480,6 +517,38 @@
     <div class="panel">
       <h1>已暂停</h1>
       <p>点击任意位置继续战斗</p>
+    </div>
+  </div>
+
+  <!-- Esc 选项面板 -->
+  <div id="options" class="overlay hidden">
+    <div class="panel">
+      <h1>选项</h1>
+      <div class="section">
+        <h3>画质</h3>
+        <div class="row" id="optQuality">
+          <button class="chip" data-optq="low">低</button>
+          <button class="chip" data-optq="medium">中</button>
+          <button class="chip" data-optq="high">高</button>
+          <button class="chip" data-optq="ultra">极致</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>操作</h3>
+        <div class="slider-row">
+          <label>鼠标灵敏度</label>
+          <input type="range" id="optSens" min="6" max="40" step="1" />
+          <b id="optSensVal">22</b>
+        </div>
+        <div class="slider-row">
+          <label>视野 FOV</label>
+          <input type="range" id="optFov" min="65" max="110" step="1" />
+          <b id="optFovVal">75</b>
+        </div>
+      </div>
+      <button class="secondary" id="optResume">返回战斗</button>
+      <button class="secondary" id="optMenu">退出到主菜单</button>
+      <div class="keys">按 <kbd>Esc</kbd> 随时打开 / 关闭本面板；关闭后点击画面即可恢复鼠标视角</div>
     </div>
   </div>
 

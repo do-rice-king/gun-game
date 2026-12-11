@@ -18,7 +18,11 @@
     game.scene.add(this.model.root);
     this.cooldown = 0;
     this.reloadT = -1;
-    this.bombTask = null; // 'plant' | 'defuse'
+    this.bombTask = null; // 'plant' | 'defuse' | 'guard' | 'post' | 'flank'
+    this.guardSite = null; // 分点驻守时负责的安放点 {x,z,name}
+    this.postPos = null; // 进攻方占点站位 {x,z}
+    this.flankPos = null; // 进攻方外围游走点 {x,z}
+    this.flankT = 0; // 游走到点后的停留计时
     this.taskProgress = 0;
     this.resetBrain();
   }
@@ -37,6 +41,19 @@
     this.goalX = 0;
     this.goalZ = 0;
     this.repathT = 0;
+    this.guardSite = null;
+    this.postPos = null;
+    this.flankPos = null;
+    this.flankT = 0;
+    this.postRef = null;
+    this.postStuckT = 0;
+    this.postMarkD = 1e9;
+    this.postMarkT = 2;
+    this.postPushIn = false;
+    this.postStage = null;
+    this.postFallback = false;
+    this.flankStuckT = 0;
+    this.flankLastD = 1e9;
     this.thinkT = Math.random() * 0.12;
     this.reaction = 0;
     this.settle = 0;
@@ -181,13 +198,24 @@
   };
 
   /* ---------- 寻路 ---------- */
+  // 缺省重寻路节奏（老地图保持不变）；大图可在 map.nav 里声明 repath / repathDist 做节流
+  const DEFAULT_REPATH = [0.8, 1.4];
+  const DEFAULT_REPATH_DIST = 1.5;
+
+  Bot.prototype.navOpt = function () {
+    const m = this.game.map;
+    return (m && m.nav) || null;
+  };
+
   Bot.prototype.setPath = function (x, z) {
     const g = this.game;
     this.path = FPS.Nav.findPath(g.grid, this.pos.x, this.pos.z, x, z);
     this.pathIdx = 0;
     this.goalX = x;
     this.goalZ = z;
-    this.repathT = U.rand(0.8, 1.4);
+    const nav = this.navOpt();
+    const rr = nav && nav.repath ? nav.repath : DEFAULT_REPATH;
+    this.repathT = U.rand(rr[0], rr[1]);
     return !!this.path;
   };
 
@@ -210,10 +238,38 @@
 
   Bot.prototype.navigate = function (x, z, dt) {
     this.repathT -= dt;
-    if (!this.path || (this.repathT <= 0 && U.dist2D(x, z, this.goalX, this.goalZ) > 1.5)) this.setPath(x, z);
+    const nav = this.navOpt();
+    const md = nav && nav.repathDist ? nav.repathDist : DEFAULT_REPATH_DIST;
+    if (!this.path || (this.repathT <= 0 && U.dist2D(x, z, this.goalX, this.goalZ) > md)) this.setPath(x, z);
     return this.followPath();
   };
 
+  /** 选巡逻点：从地图给的巡逻点里挑一个离自己不太近的，避免全队挤在同一处 */
+  function pickPatrol(bot, pts) {
+    let fallback = null;
+    for (let k = 0; k < 5; k++) {
+      const p = pts[(Math.random() * pts.length) | 0];
+      const d = U.dist2D(bot.pos.x, bot.pos.z, p.x, p.z);
+      if (!fallback || d > fallback.d) fallback = { p: p, d: d };
+      if (d > 12) return p;
+    }
+    return fallback.p;
+  }
+
+  /** 进攻方外围游走点：安放点周边 16~30 m 的可通行位置（在中路牵制守方，不去安放点送死） */
+  function pickFlankSpot(bot) {
+    const g = bot.game;
+    const site = g.bomb && g.bomb.site;
+    if (!site) return null;
+    for (let k = 0; k < 10; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 16 + Math.random() * 14;
+      const x = site.x + Math.cos(a) * r;
+      const z = site.z + Math.sin(a) * r;
+      if (!g.grid || FPS.Nav.isFree(g.grid, x, z)) return { x: x, z: z };
+    }
+    return { x: site.x, z: site.z };
+  }
   /* ---------- 决策：交战 / 追击 / 巡逻搜索 ---------- */
   Bot.prototype.decide = function (dt) {
     const g = this.game;
@@ -280,6 +336,122 @@
       }
       return;
     }
+    // 爆破模式：防守方分点驻守（多安放点时避免全部挤在同一个点）
+    if (this.bombTask === 'guard' && g.bomb && !g.bomb.planted && this.guardSite) {
+      if (!this.targetVisible) {
+        // 没有可交战的敌人 → 前往驻守点
+        const gs = this.guardSite;
+        const d = U.dist2D(this.pos.x, this.pos.z, gs.x, gs.z);
+        if (d > 4.5) {
+          this.navigate(gs.x, gs.z, dt);
+          this.taskProgress = 0;
+        } else {
+          this.path = null; // 已到位，原地架枪
+        }
+        return;
+      }
+      // 发现敌人 → 让给战斗逻辑，不阻塞交火
+    }
+
+    // 爆破模式：进攻方占点 / 游走掩护（多安放点地图，安放手之外的蓝方 Bot 各有分工）
+    // 原则：先占住自己的位置，发现敌人也不追人；到位后原地架枪
+    if (this.bombTask === 'post' && g.bomb && !g.bomb.planted && this.postPos) {
+      // 换了站位 → 重置卡住计时
+      if (this.postRef !== this.postPos) {
+        this.postRef = this.postPos;
+        this.postStuckT = 0;
+        this.postMarkD = 1e9;
+        this.postMarkT = 2;
+        this.postFallback = false;
+      }
+      {
+        const p = this.postPos;
+        const site = g.bomb.site;
+        const dPost = U.dist2D(this.pos.x, this.pos.z, p.x, p.z);
+        const dSite = site ? U.dist2D(this.pos.x, this.pos.z, site.x, site.z) : 0;
+        // 推进条件：安放手已经进点 / 阵亡 / 时间不多 → 占位 Bot 推进到自己的站位
+        if (this.postStage && !this.postPushIn) {
+          const planter = g.bomb.planter;
+          const dPS = planter && planter.alive ? U.dist2D(planter.pos.x, planter.pos.z, site.x, site.z) : 0;
+          if (!planter || !planter.alive || dPS <= 8 || g.bomb.timer <= 25) this.postPushIn = true;
+        }
+        // 目标：默认先占住「前进位」，安放手进点后再推进到自己的站位
+        let goal = p;
+        let holding = false;
+        if (this.postStage && !this.postPushIn) {
+          goal = this.postStage;
+          if (U.dist2D(this.pos.x, this.pos.z, goal.x, goal.z) <= 2.5) holding = true;
+        }
+        // 卡住检测：以 2 s 为窗口比较距离，窗口内没有靠近才算卡住
+        this.postMarkT -= dt;
+        if (this.postMarkT <= 0) {
+          const dg = U.dist2D(this.pos.x, this.pos.z, goal.x, goal.z);
+          if (dg > this.postMarkD - 0.5) this.postStuckT += 2;
+          else this.postStuckT = 0;
+          this.postMarkD = dg;
+          this.postMarkT = 2;
+        }
+        // 卡住兜底：还远离安放点时改为直接压向安放点（走近了就老老实实去站位，不再来回横跳）
+        if (this.postStuckT > 4 && !this.postFallback && dSite > 9) {
+          this.postFallback = true;
+          this.postStuckT = 0;
+        }
+        if (this.postFallback) {
+          if (dSite <= 9) {
+            this.postFallback = false;
+            this.postStuckT = 0;
+            goal = p;
+          } else goal = site;
+        }
+        if (dPost <= 2.2) {
+          this.path = null; // 已到位，原地架枪
+          this.postStuckT = 0;
+        } else if (holding) {
+          this.path = null;
+          this.postStuckT = 0;
+        } else {
+          // 一路推进到站位（开火由瞄准逻辑自动处理），途中不追人
+          this.navigate(goal.x, goal.z, dt);
+        }
+        return;
+      }
+    }
+    if (this.bombTask === 'flank' && g.bomb && !g.bomb.planted) {
+      // 敌人靠近 → 停下来打（不追人）
+      if (this.targetVisible && this.target) {
+        const dT = Math.hypot(this.target.pos.x - this.pos.x, this.target.pos.z - this.pos.z);
+        if (dT < 13) {
+          this.path = null;
+          return;
+        }
+      }
+      if (!this.flankPos) this.flankPos = pickFlankSpot(this);
+      const p = this.flankPos;
+      if (p) {
+        const d = U.dist2D(this.pos.x, this.pos.z, p.x, p.z);
+        if (d > 1.8) {
+          this.navigate(p.x, p.z, dt);
+          if (d < this.flankLastD - 0.15) this.flankStuckT = 0;
+          else this.flankStuckT += dt;
+          this.flankLastD = d;
+          if (this.flankStuckT > 3) {
+            this.flankStuckT = 0;
+            this.flankLastD = 1e9;
+            this.flankPos = pickFlankSpot(this); // 换个点再试
+          }
+        } else {
+          this.path = null; // 到了游走点，短暂停留后换点
+          this.flankStuckT = 0;
+          this.flankLastD = d;
+          this.flankT -= dt;
+          if (this.flankT <= 0) {
+            this.flankT = U.rand(2.5, 5);
+            this.flankPos = pickFlankSpot(this);
+          }
+        }
+        return;
+      }
+    }
 
     if (this.targetVisible && this.target) {
       const t = this.target;
@@ -316,17 +488,24 @@
       // 丢失目标：赶往最后目击位置
       if (!this.navigate(this.lastSeen.x, this.lastSeen.z, dt)) this.hasLastSeen = false;
     } else {
-      // 巡逻：向任意敌人的大致位置推进，保证对局不会僵持
+      // 巡逻：地图给了巡逻点就按点游走（覆盖三路与 A/B 点，双方 Bot 都会进场）；
+      // 没有巡逻点的地图沿用旧逻辑——向任意敌人的大致位置推进，保证对局不会僵持
       this.patrolT -= dt;
       if (!this.path && this.patrolT <= 0) {
         this.patrolT = U.rand(0.4, 1.6);
-        let pick = null;
-        let n = 0;
-        for (let i = 0; i < g.combatants.length; i++) {
-          const c = g.combatants[i];
-          if (c.alive && g.hostile(c, this) && Math.random() * ++n < 1) pick = c;
+        const pts = g.map.patrolPoints;
+        if (pts && pts.length) {
+          const p = pickPatrol(this, pts);
+          this.setPath(p.x, p.z);
+        } else {
+          let pick = null;
+          let n = 0;
+          for (let i = 0; i < g.combatants.length; i++) {
+            const c = g.combatants[i];
+            if (c.alive && g.hostile(c, this) && Math.random() * ++n < 1) pick = c;
+          }
+          if (pick) this.setPath(pick.pos.x + U.rand(-4, 4), pick.pos.z + U.rand(-4, 4));
         }
-        if (pick) this.setPath(pick.pos.x + U.rand(-4, 4), pick.pos.z + U.rand(-4, 4));
       }
       this.followPath();
     }

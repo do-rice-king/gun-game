@@ -70,6 +70,10 @@
     crouchSpeed: 0.45,
     crouchSpread: 0.55,
     crouchLerp: 9,
+    // 跳蹲上箱：离地后在空中按住蹲键把脚收起来，碰撞体下沿（脚底）随之抬高，
+    // 于是能落到普通跳跃够不到的箱顶。地面按住蹲键再跳不触发。
+    tuckLift: 0.45, // 收脚时脚底最大抬升高度（米）
+    tuckLerp: 16, // 收脚 / 放脚的跟随速度
   };
 
   /* ---------- 武器 ----------
@@ -447,6 +451,57 @@
       ai: { near: 12, far: 52, burst: [1, 2], pause: [0.7, 1.2] },
     },
   };
+
+  /* ---------- 子弹穿透木箱（按枪械分别配置） ----------
+   * max: 最多能穿透几层木箱（0 = 打不穿，木箱照常挡子弹）
+   * keep: 每穿过一层后伤害保留比例（0~1，逐层相乘）
+   * 取值原则：口径/威力越大穿得越多、衰减越小；小口径与霰弹不穿透。
+   * 只对木箱（Builder.crate 建的木箱）生效，墙/集装箱/油桶/管道/矿车照常挡子弹。
+   */
+  FPS.PENETRATION = {
+    // 手枪
+    g18: { max: 0, keep: 0.45 },
+    usp: { max: 0, keep: 0.45 },
+    deagle: { max: 1, keep: 0.4 },
+    // 冲锋枪
+    mp5: { max: 0, keep: 0.45 },
+    vector: { max: 0, keep: 0.45 },
+    ump45: { max: 0, keep: 0.45 },
+    p90: { max: 0, keep: 0.45 },
+    // 步枪
+    ak47: { max: 1, keep: 0.55 },
+    m4a1: { max: 1, keep: 0.55 },
+    scar: { max: 1, keep: 0.6 },
+    g3: { max: 1, keep: 0.6 },
+    // 霰弹枪
+    m870: { max: 0, keep: 0.35 },
+    spas12: { max: 0, keep: 0.35 },
+    aa12: { max: 0, keep: 0.35 },
+    // 精确射手步枪
+    mk14: { max: 2, keep: 0.7 },
+    sks: { max: 1, keep: 0.6 },
+    qbu: { max: 2, keep: 0.7 },
+    // 狙击枪
+    awm: { max: 3, keep: 0.8 },
+    m24: { max: 3, keep: 0.8 },
+    barrett: { max: 3, keep: 0.85 },
+    // 连狙
+    svd: { max: 2, keep: 0.75 },
+    m110: { max: 2, keep: 0.75 },
+    psg1: { max: 2, keep: 0.75 },
+    // 轻机枪
+    m249: { max: 1, keep: 0.55 },
+    rpk: { max: 1, keep: 0.55 },
+    mg4: { max: 1, keep: 0.6 },
+  };
+
+  // 穿透参数写进各枪械定义（表里没列的枪械默认不穿透）
+  for (const wid in FPS.WEAPONS) {
+    const w = FPS.WEAPONS[wid];
+    const p = FPS.PENETRATION[wid];
+    w.penMax = p ? p.max : 0;
+    w.penKeep = p ? p.keep : 0.5;
+  }
 
   /** 武器库展示顺序 */
   FPS.WEAPON_ORDER = [

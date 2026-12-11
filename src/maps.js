@@ -84,7 +84,8 @@
 
   Builder.prototype.crate = function (x, z, s, h) {
     const half = s / 2;
-    this.box(x - half, 0, z - half, x + half, h, z + half, this.crateMat, 'crate');
+    // pen: 木箱可被子弹穿透（伤害按枪械配置逐层衰减）
+    this.box(x - half, 0, z - half, x + half, h, z + half, this.crateMat, 'crate', { pen: true });
     this.radarRects.push({ x0: x - half, z0: z - half, x1: x + half, z1: z + half, crate: true });
   };
 
@@ -676,6 +677,8 @@
       ore.position.set(c[0], 1.6, c[1]);
       ore.castShadow = true;
       B.group.add(ore);
+      // 矿石堆用的是木箱贴图 → 同样给可穿透碰撞体（否则子弹会无衰减直接穿过去）
+      B.collider(c[0] - 0.95, 1.35, c[1] - 1.55, c[0] + 0.95, 1.85, c[1] + 1.55, 'crate', { pen: true });
     });
 
     // 大管道：横跨巷道形成新的绕行点（避开南北出生区）
@@ -932,6 +935,341 @@
     };
   }
 
+  /* ================= 沙漠二风格大地图 ================= */
+  function buildDust2() {
+    const B = new Builder();
+    B.crateMat = G.pbr(G.crateSet());
+    const D = { x0: -48, x1: 48, z0: -36, z1: 36 };
+
+    const sandMat = G.pbr(G.sandSet(), { color: 0xd9c49a });
+    const wallMat = G.pbr(G.concreteSet(), { color: 0xc7b18a });
+    const corrMat = G.pbr(G.corrugatedSet(), { color: 0x9c9179 });
+    const roofMat = G.pbr(G.hullSet(), { color: 0x87806f });
+
+    // 地面：整片沙地
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), sandMat);
+    sand.rotation.x = -Math.PI / 2;
+    sand.position.y = -0.03;
+    sand.receiveShadow = true;
+    B.group.add(sand);
+    // 地面：整片沙地
+    B.collider(-140, -2, -140, 140, 0, 140, 'floor');
+
+    // 外围墙 + 隐形边界（挡住玩家和 Bot，不挡子弹）
+    const WH = 5;
+    B.box(D.x0, 0, D.z0, D.x1, WH, D.z0 + 1, corrMat, 'wall', null, 4);
+    B.box(D.x0, 0, D.z1 - 1, D.x1, WH, D.z1, corrMat, 'wall', null, 4);
+    B.box(D.x0, 0, D.z0 + 1, D.x0 + 1, WH, D.z1 - 1, corrMat, 'wall', null, 4);
+    B.box(D.x1 - 1, 0, D.z0 + 1, D.x1, WH, D.z1 - 1, corrMat, 'wall', null, 4);
+    // 墙顶压檐
+    B.box(D.x0, WH, D.z0, D.x1, WH + 0.3, D.z0 + 1.2, roofMat, null, null, 4);
+    B.box(D.x0, WH, D.z1 - 1.2, D.x1, WH + 0.3, D.z1, roofMat, null, null, 4);
+    B.box(D.x0, WH, D.z0 + 1.2, D.x0 + 1.2, WH + 0.3, D.z1 - 1.2, roofMat, null, null, 4);
+    B.box(D.x1 - 1.2, WH, D.z0 + 1.2, D.x1, WH + 0.3, D.z1 - 1.2, roofMat, null, null, 4);
+    B.collider(-56, 0, D.z0 - 6, 56, 30, D.z0, 'bound', { noBullet: true });
+    B.collider(-56, 0, D.z1, 56, 30, D.z1 + 6, 'bound', { noBullet: true });
+    B.collider(-56, 0, D.z0 - 6, D.x0, 30, D.z1 + 6, 'bound', { noBullet: true });
+    B.collider(D.x1, 0, D.z0 - 6, 56, 30, D.z1 + 6, 'bound', { noBullet: true });
+
+    /* ===== 第 2 步：A 大道 + 中路 主结构（只做分区大墙，不放细节） =====
+       规则：所有墙都从地面起（y 0→h）。导航层只认 y 0.2~1.0 的碰撞体，
+       所以 Bot 能看见并绕行；门洞净宽 4 m，通道净宽 ≥ 1.4 m。 */
+    const H = 2.2;  // 分区矮墙
+    const HB = 5.0; // 门框 / 建筑墙
+
+    /** 实心墙 + 小地图矩形 */
+    function wall(x0, z0, x1, z1, h, mat) {
+      B.box(x0, 0, z0, x1, h, z1, mat || wallMat, 'wall', null, 3);
+      B.radarRects.push({ x0: x0, z0: z0, x1: x1, z1: z1 });
+    }
+
+    /* --- A 大道（北侧长廊 z -30..-18，x -38..+30） --- */
+    // 北侧仓库长条：封死北面，进攻方只能从西侧进入 A 大道
+    wall(-38, -35, 31, -30, 6, wallMat);
+    // ① 大门洞 x -22..-16：门洞净宽 4 m（z -26..-22）
+    wall(-22, -30, -16, -26, HB, wallMat);
+    wall(-22, -22, -16, -18, HB, wallMat);
+    B.box(-22, 3.2, -26, -16, 3.6, -22, corrMat, 'wall', null, 2); // 门楣：min.y=3.2 挡子弹，导航层看不见（不挡 Bot）
+    // A 大道南界：与中路彻底分开，中路只能走 ② 中门洞
+    wall(-38, -18, 13, -17, H, wallMat);
+
+    /* --- A 点（x +14..+30, z -30..-14） --- */
+    wall(13, -18, 14, -8, H, wallMat);   // 西界：把 A 点与中路 / 中转区分开
+    // 东界：与防守方出生区隔开（第 3 步留 4 m 开口 z -22..-18，供红方进 A 点）
+    wall(30, -30, 31, -22, H, wallMat);
+    wall(30, -18, 31, -10, H, wallMat);
+    wall(14, -14, 16, -8, H, wallMat);   // 南界西段 + 交叉口北臂西墙（第 3 步：北臂净宽 8 m，开口 x 16..24）
+    wall(24, -14, 31, -8, H, wallMat);   // 南界东段 + 交叉口北臂东墙
+
+    /* --- 中路（z -8..+8，x -38..+13） --- */
+    wall(-38, -9, 13, -8, H, wallMat);   // 北墙
+    wall(-38, 8, 13, 9, H, wallMat);     // 南墙
+    // ② 中门洞 x -10..-4：门洞净宽 4 m（z -2..+2）
+    wall(-10, -8, -4, -2, HB, wallMat);
+    wall(-10, 2, -4, 8, HB, wallMat);
+    B.box(-10, 3.0, -2, -4, 3.4, 2, corrMat, 'wall', null, 2); // 门楣：min.y=3.0 挡子弹，导航层看不见
+
+    /* --- B 侧衔接（④ 隧道口保留，B 洞主体留给第 3 步） --- */
+    wall(-38, 12, -31.5, 13, H, wallMat); // ④ 隧道口西段（第 3 步收窄，隧道口净宽 3.5 m）
+    wall(-28, 12, 14, 13, H, wallMat);   // ④ 隧道口东段
+    wall(13, 8, 14, 13, H, wallMat);     // 封住中路南侧走廊东端（中转区与 B 洞入口不互通）
+    wall(30, 14, 31, 18, H, wallMat);    // B 点东界北段（第 3 步留 4 m 开口 z 18..22 供红方进 B 点）
+    wall(30, 22, 31, 30, H, wallMat);    // B 点东界南段
+
+    /* ===== 第 3 步：B 洞隧道段 + 中转交叉口 + 咽喉收口 =====
+       ④ 隧道口净宽 3.5 m（x -31.5..-28），隧道 → 洞室 → 弯道管道；
+       ③ 中转交叉口做成 T 字路口：西臂接中路、北臂去 A 点、南臂去 B 点，三臂净宽均 8 m。 */
+
+    /* --- ④ 隧道口 + B 洞洞室（内部 x -31.5..14，z 13..25） --- */
+    wall(-32.5, 12, -31.5, 25, H);   // 洞室西壁（含隧道段，全高从地面起）
+    wall(-38, 13, -32.5, 25, H);     // 洞室西侧实心体（把西侧长廊与洞室隔开）
+    wall(-28, 12, -27, 17, H);       // 隧道东壁：管道只能从北口进
+    wall(-32.5, 25, 14, 26, H);      // 洞室南壁
+    wall(-14, 13, -13, 19, H);       // 弯道管道北隔墙（逼着走南道 z 19..25）
+    wall(-7, 19, -6, 25, H);         // 弯道管道南隔墙（逼着走北道 z 13..19）
+    B.box(-31.5, 2.4, 12, -6, 2.8, 25, corrMat, 'wall', null, 3); // 隧道顶棚：min.y=2.4 挡子弹、导航层看不见
+    wall(-27, 9, 13, 12, 6);         // 中路南侧那条 41 m 死走廊填实（只留西段通往隧道口）
+    wall(-47, 26, 13, 35, 6);        // 深南收形：整块实心体，避免超大空地
+
+    /* --- ③ 中转交叉口（T 字路口，x 14..24，z -8..10） --- */
+    wall(13, -8, 14, -4, H);         // 西臂北侧：中路东端收窄成 8 m
+    wall(13, 4, 14, 8, H);           // 西臂南侧
+    wall(24, -9, 31, 10, H);         // 交叉口东封口（连同北/南臂东墙，形成 7 m 实心带，堵住封死空腔）
+    wall(14, 10, 16, 11, H);         // 南臂西侧
+    wall(24, 10, 31, 13, H);         // 南臂东侧
+    wall(14, 13, 16, 14, H);         // B 点北界西段 → B 点北开口 x 16..24（8 m）
+    wall(24, 13, 30, 14, H);         // B 点北界东段
+    wall(30, -10, 31, 14, H);        // 交叉口与红方回廊之间封死（中段只留 A/B 两处 4 m 口）
+
+    /* --- B 点封边：西界 + 南界 --- */
+    wall(13, 21, 14, 30, H);         // B 点西界（洞室东口 z 13..21 留 8 m）
+    wall(13, 30, 31, 31, H);         // B 点南界
+
+    /* ===== 第 5 步：垂直空间（A 平台 +2.0 / B 高台 +1.8 / 中场平台 +1.6 / B 坑 -1.2） =====
+       规则（规划 §4.2）：平台一律做成从地面起的实心基座（y 0→h）→ 导航层 y 0.2~1.0 看得见，
+       Bot 只会绕行、不会钻进平台；玩家靠「阶梯箱」跳上去（跳跃高度约 1.1 m，每级 ≤0.6 m）。 */
+
+    /** 实心平台：基座从地面起（导航障碍）+ 台面压檐（纯视觉） */
+    function platform(x0, z0, x1, z1, h) {
+      B.box(x0, 0, z0, x1, h, z1, wallMat, 'wall');
+      B.box(x0 - 0.15, h, z0 - 0.15, x1 + 0.15, h + 0.12, z1 + 0.15, roofMat, null);
+      B.radarRects.push({ x0: x0, z0: z0, x1: x1, z1: z1 });
+    }
+
+    /** 阶梯箱：从西往东依次升高，每级 1.4 m 见方、落差 ≤0.7 m（玩家跳跃高度约 1.11 m） */
+    function stairs(x0, zc, heights) {
+      for (let i = 0; i < heights.length; i++) {
+        B.crate(x0 + i * 1.4 + 0.7, zc, 1.4, heights[i]);
+      }
+    }
+
+    /* --- A 平台（+2.0 m）：x 16..24, z -30..-24（放在 A 点西北角，不挡 A 点中心），阶梯在西南 x 14..16 --- */
+    platform(16, -30, 24, -24, 2.0);
+    stairs(13.2, -25, [0.7, 1.3]);
+    radarDome(20, -27, 2.0);       // 雷达罩放在平台顶面（min.y=2.0，导航层看不见，Bot 上不去）
+
+    /* --- 中场平台（+1.6 m）：x 2..12，z -8..-4 贴中路北墙，阶梯在南侧 z -4..-3 ---
+       放在路中央会把中路主直线切断、蓝→A/B 的路径多绕 5 m 以上，故靠北墙布置。 */
+    platform(2, -8, 12, -4, 1.6);
+    stairs(-0.8, -3.35, [0.6, 1.1]);
+
+    /* --- B 高台（+1.8 m）：环形台 x 20..27, z 22..27，中间是下沉井（B 坑）x 21..25, z 23..26 ---
+       坑做成「高台顶面的下沉井」而不是地面凹陷：导航层只认碰撞体顶面 > 0.2 m 的障碍，
+       地面凹坑的坑底必然 < 0 → 导航层看不见 → 坑内成孤岛、Bot 会掉进去卡死。
+       井底是实心块（顶面 y=1.0）→ 导航层看得见是障碍，Bot 绕行，玩家跳进跳出（深 0.8 m）。 */
+    platform(20, 23, 28, 25, 1.8);     // 台面北边
+    platform(20, 28, 28, 30, 1.8);     // 台面南边
+    platform(20, 25, 22, 28, 1.8);     // 台面西边
+    platform(26, 25, 28, 28, 1.8);     // 台面东边
+    B.box(22, 0, 25, 26, 1.0, 28, wallMat, 'wall');            // 井底实心块（导航障碍）
+    B.box(21.85, 1.0, 24.85, 26.15, 1.12, 28.15, roofMat, null); // 井底装饰面（纯视觉）
+    stairs(15.8, 26.5, [0.6, 1.1, 1.5]);
+    radarDome(16.2, 20.5);          // B 点地面雷达罩（高台台面只有 2 m 宽，放不下 3.2 m 的基座）
+
+    // 出生区边角掩体（避开出生点坐标）
+    B.crate(-45.5, -16.5, 1.4, 1.2);
+    B.crate(-45.5, 16.5, 1.4, 1.2);
+    B.crate(45.5, -19, 1.4, 1.2);
+    B.crate(45.5, 19, 1.4, 1.2);
+
+    /* ===== 第 4 步：掩体与地标（只做地面层，高台/竖井属第 5 步） =====
+       密度：沿三路每 15~20 m 一组；位置优先落在管道隔墙、交叉口三臂、隧道口、A/B 点入口附近。
+       规则：① 所有掩体从地面起（导航层 y 0.2~1.0 看得见，Bot 会绕行）；
+             ② 两侧缝隙要么 ≥1.4 m，要么紧贴墙（不留 0.8~1.4 m 的窄缝，免得玩家卡缝、Bot 判不通）；
+             ③ 不侵占第 3 步验过的咽喉：①4 m、②4 m、③三臂 8 m、④3.5 m、A/B 东口 4 m。 */
+
+    /** 油桶阵 */
+    function drums(list) {
+      list.forEach(function (p) { B.barrel(p[0], p[1], corrMat); });
+    }
+
+    /** 雷达罩地标：基座从地面起（导航层看得见），上面扣半球 + 天线。baseY>0 表示放在高台顶面 */
+    function radarDome(cx, cz, baseY) {
+      const by = baseY || 0;
+      B.box(cx - 1.6, by, cz - 1.6, cx + 1.6, by + 1.1, cz + 1.6, wallMat, 'crate');
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2), roofMat);
+      dome.position.set(cx, by + 1.1, cz);
+      dome.castShadow = true;
+      dome.receiveShadow = true;
+      B.group.add(dome);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.6, 8), corrMat);
+      pole.position.set(cx, by + 2.4, cz);
+      pole.castShadow = true;
+      B.group.add(pole);
+    }
+
+    /** 门框地标：贴在已有门框墙上的装饰柱与门楣（kind=null → 纯视觉，不产生碰撞体） */
+    function doorFrame(x0, x1, z0, z1, h) {
+      B.box(x0, 0, z0, x0 + 0.3, h, z1, corrMat, null);
+      B.box(x1 - 0.3, 0, z0, x1, h, z1, corrMat, null);
+      B.box(x0, h - 0.4, z0, x1, h, z1, corrMat, null);
+    }
+
+    /* --- 西侧长廊（蓝方三条路的集结点）：三组 --- */
+    B.crate(-42.5, -32, 1.4, 1.2);
+    B.crate(-42.5, -20.7, 1.4, 1.4);
+    drums([[-44.2, -21.8]]);
+    B.crate(-42.5, 20.7, 1.4, 1.4);
+    drums([[-44.2, 21.8]]);
+
+    /* --- A 大道（北侧长廊）：五组 + ① 大门洞门框 --- */
+    B.crate(-33, -25, 1.4, 1.3);
+    B.crate(-31, -20.5, 1.4, 1.2);
+    B.crate(-24.5, -22, 1.4, 1.3);          // ① 门洞西侧
+    doorFrame(-22, -16, -26.2, -25.8, 3.6);
+    B.crate(-14, -22.7, 1.4, 1.3);          // ① 门洞东侧
+    B.crate(-7, -27, 1.4, 1.3);
+    drums([[-5, -28.6]]);
+    B.crate(4, -21, 1.6, 1.4);
+    B.crate(10, -27, 1.4, 1.2);
+
+    /* --- A 点：三组掩体（雷达罩随第 5 步移到 A 平台顶面） --- */
+    B.crate(15, -22, 1.4, 1.3);
+    B.crate(16.5, -17, 1.4, 1.3);
+    B.crate(27, -19, 1.4, 1.2);
+
+    /* --- 中路：五组 --- */
+    B.crate(-32, -4, 1.4, 1.3);
+    B.crate(-12, -5, 1.4, 1.3);             // ② 中门洞西侧
+    B.crate(-2, 5, 1.4, 1.2);               // ② 中门洞东侧
+    B.crate(5, -4, 1.6, 1.4);
+    B.crate(9, 4, 1.4, 1.2);
+
+    /* --- 中转交叉口：两组（只贴角，不碰三臂喉口） --- */
+    B.crate(16.5, -7, 1.4, 1.2);
+    drums([[22, 8]]);
+
+    /* --- 第 9 步平衡：进攻路线补 3 个掩体 ---
+       实测（爆破纯 AI，120 次阵亡采样）：进攻方 67 次阵亡里有 33 次集中在 x 10~20 / z −20~+20，
+       其中交叉口一带 14 次、中路东端 11 次——这段是进攻方的主杀伤区却几乎没有掩体，
+       进攻方往往还没走到点位就被清光（实测安放率仅 2/24 回合）。
+       三个箱体都避开交叉口主通道（z −4~+4）与三臂喉口：
+       中路东端 (10,−2)、中路东侧 (12,6)、交叉口北缘 (20,−6)。 */
+    B.crate(10, -2, 1.4, 1.3);   // 中路东端
+    B.crate(12, 6, 1.4, 1.2);    // 中路东侧
+    B.crate(20, -6, 1.4, 1.3);   // 交叉口北缘（不挡 z −4~+4 主通道）
+
+    /* --- B 洞洞室：管道 pocket 里的「管弯」箱阵 + 东段四组 --- */
+    B.crate(-24, 13.8, 1.4, 1.3);           // 北道贴北墙，管弯起点
+    B.crate(-20, 13.8, 1.6, 1.3);
+    B.crate(-16.5, 14.6, 1.4, 1.3);
+    B.crate(-11, 24.2, 1.4, 1.3);           // 南道贴南墙，管弯折返
+    B.crate(-9, 22.8, 1.4, 1.3);
+    B.crate(0, 21.8, 1.6, 1.4);
+    drums([[2, 24.3]]);
+    B.crate(8, 16, 1.4, 1.3);
+    B.crate(9.5, 18, 1.4, 1.3);
+    doorFrame(-32, -27.6, 12, 13, 3.3);     // ④ 隧道口门框
+
+    /* --- B 点：掩体 + 油桶阵（雷达罩随第 5 步挪到 (15.5,19)） --- */
+    B.crate(18, 18, 1.6, 1.4);
+    drums([[22.5, 17.5]]);
+    drums([[25, 18.5], [26.4, 18.5], [25.7, 19.9]]);
+    B.crate(28.8, 16.5, 1.4, 1.2);     // 原 (21,27) 会被 B 高台压住，挪到 B 点东北角
+
+    /* --- 红方回廊：两组 + 雷达罩地标 --- */
+    B.crate(34, -12, 1.4, 1.3);
+    B.crate(34, 12, 1.4, 1.3);
+    radarDome(36, 0);
+
+    // 出生点：进攻方（蓝）在西侧 x≈-44，防守方（红）在东侧 x≈+44，各 12 个
+    const spawns = [[], []];
+    [-15, -10, -5, 0, 5, 10, 15].forEach((z) => {
+      spawns[1].push({ x: 44, z: z, yaw: Math.PI / 2 });
+    });
+    [-13, -6, 1, 8, 15].forEach((z) => {
+      spawns[1].push({ x: 41.5, z: z, yaw: Math.PI / 2 });
+    });
+    [-12, -8, -4, 0, 4, 8, 12].forEach((z) => {
+      spawns[0].push({ x: -44, z: z, yaw: -Math.PI / 2 });
+    });
+    [-6, -2, 2, 6, 11].forEach((z) => {
+      spawns[0].push({ x: -41.5, z: z, yaw: -Math.PI / 2 });
+    });
+
+    // 爆破模式的安放点（双点位）：A 点在北、B 点在南，均为玩家可站立的空地
+    const sites = [
+      { x: 22, z: -21, name: 'A' },
+      { x: 22, z: 20, name: 'B' },
+    ];
+
+    // 生存 / 感染防守的专用刷怪区：6 个点分布在 A 大道 / A 点 / 中转交叉口 / B 洞 / B 点 / 红方回廊，
+    // 全部落在图的东半区（离蓝方出生区 x≈-44 均 ≥ 50 m），由 game.js 的 spawnWave 按波次轮换，
+    // 保证不同波次落在不同区域，而不是每波都挤在同一处。yaw 统一朝西（面向来敌方向）。
+    const waveSpawns = [
+      { x: 6, z: -24, yaw: Math.PI / 2 },
+      { x: 20, z: -20, yaw: Math.PI / 2 },
+      { x: 18, z: 0, yaw: Math.PI / 2 },
+      { x: 4, z: 18, yaw: Math.PI / 2 },
+      { x: 20, z: 16, yaw: Math.PI / 2 },
+      { x: 40, z: 0, yaw: Math.PI / 2 },
+    ];
+
+    // 大图专用导航参数：格子 0.75 m（0.5 → 0.75，格数 27648 → 12288），
+    // 重寻路节流到 1.2~2.0 s、目标位移超过 3 m 才重算；其余地图不声明 nav，走默认值。
+    const nav = { cell: 0.75, radius: 0.45, repath: [1.2, 2.0], repathDist: 3.0 };
+
+    // 地图级巡逻点：覆盖三路与 A/B 两点，Bot 没有目标时在这些点之间游走，
+    // 双方 Bot 都会走进 B 洞、交叉口和 A 大道，而不是全挤在出生区附近。
+    const patrolPoints = [
+      { x: -24, z: -24 }, // A 大道 · 大门洞西
+      { x: -8, z: -25 },  // A 大道 · 中段
+      { x: 8, z: -25 },   // A 大道 · 东段
+      { x: 20, z: -20 },  // A 点
+      { x: -20, z: 0 },   // 中路 · 西段
+      { x: 0, z: 0 },     // 中路 · 中段
+      { x: 19, z: 0 },    // 中转交叉口
+      { x: -28, z: 21 },  // B 洞 · 洞室西端
+      { x: -20, z: 21 },  // B 洞 · 弯道南道
+      { x: -3, z: 21 },   // B 洞 · 东段
+      { x: 6, z: 21 },    // B 洞 · 洞口东
+      { x: 24, z: 20 },   // B 点
+      { x: 40, z: 0 },    // 红方回廊
+      { x: -40, z: 0 },   // 蓝方出生区
+      // 第 9 步平衡：实测「第 8 步加巡逻点后 A 点 / B 点驻留占比反而下降」，
+      // 说明点位密度偏向中段，目标区偏薄；这里给 A 点、B 点和中路东端补 5 个点。
+      { x: 19, z: -16 },  // A 点 · 南侧
+      { x: 26, z: -21 },  // A 点 · 东北角
+      { x: 17, z: 15 },   // B 点 · 西北角
+      { x: 12, z: 2 },    // 中路 · 东端
+      { x: 12, z: -27 },  // A 大道 · 东端
+    ];
+
+    return {
+      group: B.group,
+      colliders: B.colliders,
+      spawns: spawns,
+      radarRects: B.radarRects,
+      detail: B.detail,
+      bounds: D,
+      sites: sites,
+      waveSpawns: waveSpawns,
+      nav: nav,
+      patrolPoints: patrolPoints,
+      update: function () {},
+    };
+  }
+
   /* ================= 地图注册表 ================= */
   FPS.MAPS = [
     {
@@ -1005,6 +1343,18 @@
       env: 0.95,
       exposure: 1.0,
       menu: { rx: 46, rz: 36, h: 24, ty: 2 },
+    },
+    {
+      id: 'dust2',
+      name: '沙漠二号',
+      desc: '96×72 m 三路攻防 · A 大道 / 中路 / B 洞 · A/B 双安放点 · 高台与 B 坑',
+      build: buildDust2,
+      sky: 'day',
+      sun: { dir: [-0.48, 0.7, 0.53], color: 0xfff0cc, intensity: 5.0 },
+      fog: { color: [0.82, 0.73, 0.52], density: 0.0032 },
+      env: 0.9,
+      exposure: 1.0,
+      menu: { rx: 62, rz: 48, h: 30, ty: 3 },
     },
   ];
 

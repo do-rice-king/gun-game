@@ -448,7 +448,7 @@
     const crateMat = G.pbr(G.crateSet());
     CRATES.forEach((c) => {
       const h = c.s / 2;
-      addBox(c.x - h, 0, c.z - h, c.x + h, c.h, c.z + h, crateMat, 'crate');
+      addBox(c.x - h, 0, c.z - h, c.x + h, c.h, c.z + h, crateMat, 'crate', { pen: true });
       radarRects.push({ x0: c.x - h, z0: c.z - h, x1: c.x + h, z1: c.z + h, crate: true });
     });
 

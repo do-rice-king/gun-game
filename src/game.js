@@ -299,7 +299,9 @@
     });
     G.scene.add(G.map.group);
     G.map.detail.visible = (TIERS[cfg.quality] || TIERS.ultra).detail;
-    G.grid = FPS.Nav.build(G.map.colliders, G.map.bounds, 0.5, 0.45);
+    // 导航网格精度：大图可以在地图里声明 nav.cell / nav.radius 降精度省 CPU；缺省沿用 0.5 m 细网格
+    const navOpt = G.map.nav || {};
+    G.grid = FPS.Nav.build(G.map.colliders, G.map.bounds, navOpt.cell || 0.5, navOpt.radius || 0.45);
     fitShadow();
     if (G.weapons) G.weapons.vmScene.environment = G.scene.environment;
   }
@@ -558,6 +560,38 @@
         renderMenu();
       })
     );
+    // Esc 选项面板：画质 / 灵敏度 / FOV / 返回 / 退出
+    document.querySelectorAll('#optQuality [data-optq]').forEach((el) =>
+      click(el, () => {
+        cfg.quality = el.dataset.optq;
+        lowFpsSeconds = 0;
+        autoQualityCooldown = 10;
+        applyQuality();
+        FPS.Store.saveSettings({ quality: cfg.quality });
+        syncOptionsUI();
+      })
+    );
+    $('optSens').addEventListener('input', (e) => {
+      const v = +e.target.value;
+      P.sensitivity = v / 10000;
+      $('optSensVal').textContent = v;
+    });
+    $('optFov').addEventListener('input', (e) => {
+      const v = +e.target.value;
+      P.fov = v;
+      G.fov = v;
+      G.camera.fov = v;
+      G.camera.updateProjectionMatrix();
+      $('optFovVal').textContent = v;
+    });
+    $('optResume').addEventListener('click', () => {
+      FPS.Audio.init();
+      closeOptions(false);
+    });
+    $('optMenu').addEventListener('click', () => {
+      FPS.Audio.init();
+      closeOptions(true);
+    });
     document.querySelectorAll('[data-map]').forEach((el) =>
       click(el, () => {
         cfg.map = el.dataset.map;
@@ -686,6 +720,7 @@
     input.jump = false;
     input.dx = 0;
     input.dy = 0;
+    FPS.HUD.showScoreboard(false);
   }
 
   function pause() {
@@ -693,6 +728,49 @@
     state = 'paused';
     resetInput();
     $('pause').classList.remove('hidden');
+  }
+
+  /* ---------- Esc 选项面板 ---------- */
+  let optionsOpen = false;
+  /** 打开选项面板：暂停对局并弹出面板（不再直接退出游戏） */
+  function openOptions() {
+    if (state !== 'playing') return;
+    state = 'paused';
+    resetInput();
+    optionsOpen = true;
+    $('pause').classList.add('hidden');
+    $('options').classList.remove('hidden');
+    syncOptionsUI();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  /** 关闭选项面板：backToMenu=true 时退出到主菜单，否则回到战斗 */
+  function closeOptions(backToMenu) {
+    if (!optionsOpen) return;
+    optionsOpen = false;
+    $('options').classList.add('hidden');
+    if (backToMenu) {
+      toMenu();
+      return;
+    }
+    state = 'playing';
+    last = performance.now();
+    requestLock();
+  }
+  /** 把当前设置同步到面板控件 */
+  function syncOptionsUI() {
+    document.querySelectorAll('#optQuality [data-optq]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.optq === cfg.quality);
+    });
+    const sens = $('optSens');
+    const fov = $('optFov');
+    if (sens) {
+      sens.value = Math.round(P.sensitivity * 10000);
+      $('optSensVal').textContent = sens.value;
+    }
+    if (fov) {
+      fov.value = Math.round(P.fov);
+      $('optFovVal').textContent = Math.round(P.fov);
+    }
   }
 
   function resume() {
@@ -703,6 +781,13 @@
 
   function bindInput() {
     window.addEventListener('keydown', (e) => {
+      // Esc：打开 / 关闭选项面板（不再直接退出游戏）
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (optionsOpen) closeOptions(false);
+        else if (state === 'playing') openOptions();
+        return;
+      }
       if (state !== 'playing') return;
       if (e.code === 'KeyF' && !input.keys.KeyF) {
         if (MODE.infectionPlayer && G.prepLeft > 0 && G.player.alive) {
@@ -736,17 +821,23 @@
           e.preventDefault();
           break;
         case 'Tab':
-          e.preventDefault();
+          e.preventDefault(); // 阻止浏览器默认的焦点切换，避免页面焦点被切走
+          FPS.HUD.showScoreboard(true);
           break;
       }
     });
     window.addEventListener('keyup', (e) => {
       input.keys[e.code] = false;
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        FPS.HUD.showScoreboard(false);
+      }
     });
     window.addEventListener('blur', () => {
       input.keys = {};
       input.fire = false;
       input.rmb = false;
+      FPS.HUD.showScoreboard(false);
     });
     canvas.addEventListener('mousedown', (e) => {
       if (state !== 'playing') return;
@@ -809,8 +900,64 @@
     G.combatants.push(b);
   }
 
-  function spawn(c, at) {
-    const pts = at ? [at] : MODE.ffa ? G.map.spawns[0].concat(G.map.spawns[1]) : G.map.spawns[c.team];
+  /* ---------- 复活选点统计（?debug 测量用） ---------- */
+  const spawnLog = [];
+  /** 记录一次复活：到最近存活敌人的距离、到玩家的距离、是否被敌人看见 */
+  function logSpawn(c, p, kind) {
+    let dHost = Infinity;
+    let dPlayer = Infinity;
+    let seen = false;
+    for (let j = 0; j < G.combatants.length; j++) {
+      const o = G.combatants[j];
+      if (o === c || !o.alive) continue;
+      const dd = U.dist2D(p.x, p.z, o.pos.x, o.pos.z);
+      if (o.isPlayer) dPlayer = Math.min(dPlayer, dd);
+      if (G.hostile(o, c)) {
+        if (dd < dHost) dHost = dd;
+        if (!seen && FPS.Physics.los(o.pos.x, o.pos.y + 1.5, o.pos.z, p.x, 1.2, p.z, G.map.colliders)) seen = true;
+      }
+    }
+    spawnLog.push({ kind: kind || 'respawn', mode: MODE.id, isPlayer: !!c.isPlayer, dHost: dHost, dPlayer: dPlayer, seen: seen });
+    if (spawnLog.length > 4000) spawnLog.shift();
+  }
+  /** 汇总复活距离分布（只返回结论，不返回原始明细） */
+  function spawnSummary(filter) {
+    const rows = filter ? spawnLog.filter((r) => r.kind === filter) : spawnLog;
+    const n = rows.length;
+    if (!n) return { n: 0 };
+    const fin = (v) => v.filter((x) => isFinite(x)).sort((a, b) => a - b);
+    const hosts = fin(rows.map((r) => r.dHost));
+    const players = fin(rows.map((r) => r.dPlayer));
+    const q = (arr, k) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * k))] : null);
+    const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+    return {
+      n: n,
+      dHost: { mean: avg(hosts), min: hosts[0], p10: q(hosts, 0.1), p50: q(hosts, 0.5) },
+      dPlayer: { mean: avg(players), min: players[0], p50: q(players, 0.5) },
+      hostUnder8: hosts.filter((v) => v < 8).length,
+      hostUnder5: hosts.filter((v) => v < 5).length,
+      playerUnder8: players.filter((v) => v < 8).length,
+      playerUnder5: players.filter((v) => v < 5).length,
+      visible: rows.filter((r) => r.seen).length,
+    };
+  }
+
+  /* ---------- 复活选点 ---------- */
+  /** 选点算法：new = 远离敌人/避开视线；old = 旧版加权（仅供 ?debug 对比测量） */
+  let spawnAlgo = 'new';
+  /** 与存活敌人小于该距离的候选点直接排除（米） */
+  const SPAWN_SAFE_DIST = 12;
+  /** 无点满足安全距离时放宽到的下限 */
+  const SPAWN_SAFE_DIST_MIN = 6;
+  /** 期望距离，超过后不再额外加分 */
+  const SPAWN_PREF_DIST = 22;
+  /** 与友军至少保持的距离，避免叠在一起 */
+  const SPAWN_ALLY_CLEAR = 4;
+  /** 视线内选点的惩罚 */
+  const SPAWN_SEEN_PENALTY = 25;
+
+  /** 旧版选点算法（仅用于 ?debug 前后对比测量） */
+  function pickSpawnPointOld(c, pts) {
     let best = pts[0];
     let bestScore = -Infinity;
     for (let i = 0; i < pts.length; i++) {
@@ -828,9 +975,108 @@
         best = p;
       }
     }
+    return best;
+  }
+
+  /**
+   * 扩展候选点：除了原始出生点，还在出生点周围取若干可通行偏移点。
+   * 这样敌人逼近某个固定出生点时仍有别处可选，避免退化成"贴脸复活"。
+   */
+  function expandCandidates(pts) {
+    const out = [];
+    // 个人竞技：全图随机可通行点位（不再局限在两个重生点附近）
+    if (MODE.ffa) {
+      const b = G.map.bounds;
+      const tries = G.map.bounds.x1 - G.map.bounds.x0 > 60 ? 240 : 120;
+      for (let k = 0; k < tries; k++) {
+        const x = b.x0 + Math.random() * (b.x1 - b.x0);
+        const z = b.z0 + Math.random() * (b.z1 - b.z0);
+        if (!G.grid || FPS.Nav.isFree(G.grid, x, z)) out.push({ x: x, z: z, yaw: Math.random() * Math.PI * 2 });
+      }
+      // 原出生点保留作兜底（极端情况下地图无可通行点）
+      for (let i = 0; i < pts.length; i++) out.push(pts[i]);
+      return out;
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      out.push(p);
+      if (!G.grid) continue;
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2 + 0.4;
+        for (let r = 0; r < 2; r++) {
+          const rad = r === 0 ? 3 : 6;
+          const x = p.x + Math.cos(a) * rad;
+          const z = p.z + Math.sin(a) * rad;
+          if (FPS.Nav.isFree(G.grid, x, z)) out.push({ x: x, z: z, yaw: p.yaw });
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 在候选出生点中挑一个尽量远离存活敌人、且不在敌人视线内的点。
+   * 逐级放宽候选条件，保证任何情况下都能选到点（不会卡住）。
+   * 排序键：距离（超线性权重，远处优先）→ 视线（不可见优先）→ 少量随机。
+   */
+  function pickSpawnPoint(c, pts) {
+    if (!pts || !pts.length) return null;
+    const hostiles = [];
+    const allies = [];
+    for (let j = 0; j < G.combatants.length; j++) {
+      const o = G.combatants[j];
+      if (o === c || !o.alive) continue;
+      if (G.hostile(o, c)) hostiles.push(o);
+      else allies.push(o);
+    }
+    const info = expandCandidates(pts).map((p) => {
+      let dHost = Infinity;
+      let dAlly = Infinity;
+      let seen = false;
+      for (let k = 0; k < hostiles.length; k++) {
+        const o = hostiles[k];
+        const d = U.dist2D(p.x, p.z, o.pos.x, o.pos.z);
+        if (d < dHost) dHost = d;
+        if (!seen && FPS.Physics.los(o.pos.x, o.pos.y + 1.5, o.pos.z, p.x, 1.2, p.z, G.map.colliders)) seen = true;
+      }
+      for (let k = 0; k < allies.length; k++) {
+        const d = U.dist2D(p.x, p.z, allies[k].pos.x, allies[k].pos.z);
+        if (d < dAlly) dAlly = d;
+      }
+      return { p: p, dHost: dHost, dAlly: dAlly, seen: seen };
+    });
+    // 逐级放宽距离要求，避免规则太严导致无点可选
+    let pool = info.filter((x) => x.dHost >= SPAWN_SAFE_DIST && x.dAlly >= SPAWN_ALLY_CLEAR);
+    if (!pool.length) pool = info.filter((x) => x.dHost >= SPAWN_SAFE_DIST);
+    if (!pool.length) pool = info.filter((x) => x.dHost >= SPAWN_SAFE_DIST_MIN);
+    if (!pool.length) pool = info;
+    // 池内若存在敌人看不见的点，优先用这些点
+    const hidden = pool.filter((x) => !x.seen);
+    if (hidden.length) pool = hidden;
+    let best = pool[0];
+    let bestScore = -Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const x = pool[i];
+      // 距离用超线性权重：近处的差别被放大，远处的差别被压缩
+      let s = Math.pow(Math.min(x.dHost, SPAWN_PREF_DIST), 1.5);
+      if (x.dAlly < SPAWN_ALLY_CLEAR) s -= (SPAWN_ALLY_CLEAR - x.dAlly) * 8;
+      s += Math.random() * 2; // 保留少量随机性，避免总是同一点
+      if (s > bestScore) {
+        bestScore = s;
+        best = x;
+      }
+    }
+    return best.p;
+  }
+
+  function spawn(c, at, kind) {
+    const pts = at ? [at] : MODE.ffa ? G.map.spawns[0].concat(G.map.spawns[1]) : G.map.spawns[c.team];
+    if (!pts || !pts.length) return;
+    const best = at ? at : (spawnAlgo === 'old' ? pickSpawnPointOld(c, pts) : pickSpawnPoint(c, pts)) || pts[0];
+    logSpawn(c, best, kind || 'respawn');
     c.pos.set(best.x, 0, best.z);
     c.vel.set(0, 0, 0);
-    c.yaw = best.yaw;
+    c.yaw = best.yaw != null ? best.yaw : Math.random() * Math.PI * 2;
     c.pitch = 0;
     c.health = P.health;
     c.alive = true;
@@ -901,7 +1147,7 @@
     G.weapons.applyBag();
     G.fov = P.fov;
     G.fovPunch = 0;
-    for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
+    for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i], null, 'init');
 
     // 生存模式：波次状态
     if (MODE.waves) {
@@ -926,7 +1172,11 @@
     state = 'playing';
     last = performance.now();
     FPS.HUD.banner(
-      MODE.bomb ? '第 1 回合 · 进攻方安放 C4' : MODE.infection ? '准备阶段 · 感染者即将出现' : '战斗开始',
+      MODE.bomb
+        ? '第 1 回合 · ' + (G.bomb && G.bomb.sites.length ? '本回合安放点：' + siteLabel() : '进攻方安放 C4')
+        : MODE.infection
+        ? '准备阶段 · 感染者即将出现'
+        : '战斗开始',
       MODE.infection ? 'danger' : '',
       1.8
     );
@@ -950,16 +1200,26 @@
     const rules = MODE.rules;
     G.wave++;
     const count = Math.min(rules.maxWave, rules.firstWave + (G.wave - 1) * rules.perWave);
-    const sp = G.map.spawns[FPS.TEAM_RED] || [];
     const p = G.player;
-    // 优先选离玩家最远的出生点
-    const sorted = sp.slice().sort((a, b) => U.dist2D(b.x, b.z, p.pos.x, p.pos.z) - U.dist2D(a.x, a.z, p.pos.x, p.pos.z));
+    // 刷怪点：地图提供 waveSpawns 就用专用刷怪区，否则回落到红方出生点
+    const custom = G.map.waveSpawns && G.map.waveSpawns.length ? G.map.waveSpawns : null;
+    let sorted;
+    if (custom) {
+      // 专用刷怪区：先按「离玩家最远」排序，再按波次轮换起点 → 每波落在不同区域
+      sorted = custom.slice().sort((a, b) => U.dist2D(b.x, b.z, p.pos.x, p.pos.z) - U.dist2D(a.x, a.z, p.pos.x, p.pos.z));
+      const off = (G.wave - 1) % Math.max(1, sorted.length);
+      sorted = sorted.slice(off).concat(sorted.slice(0, off));
+    } else {
+      const sp = G.map.spawns[FPS.TEAM_RED] || [];
+      // 优先选离玩家最远的出生点
+      sorted = sp.slice().sort((a, b) => U.dist2D(b.x, b.z, p.pos.x, p.pos.z) - U.dist2D(a.x, a.z, p.pos.x, p.pos.z));
+    }
     for (let i = 0; i < count; i++) {
       const at = sorted[i % Math.max(1, sorted.length)];
       addBot(FPS.TEAM_RED, G.botSeq++);
       const b = G.bots[G.bots.length - 1];
       if (MODE.infectionDefense) b.setInfected(true);
-      spawn(b, freeSpot(at.x, at.z, at.yaw));
+      spawn(b, freeSpot(at.x, at.z, at.yaw), 'wave');
     }
     if (MODE.infectionDefense) {
       G.waveTarget = count;
@@ -1118,26 +1378,50 @@
   let siteMarker = null;
   let c4Prop = null;
 
+  /** 当前回合安放点的显示名（老地图没有 sites，返回空串） */
+  function siteLabel() {
+    const B = G.bomb;
+    if (!B || !B.siteName) return '';
+    return B.siteName + ' 点';
+  }
+
+  /** 每回合随机选一个安放点，选定后本回合内固定；场地标记同步移动 */
+  function pickRoundSite() {
+    const B = G.bomb;
+    if (!B || !B.sites.length) return false;
+    const s = B.sites[(Math.random() * B.sites.length) | 0];
+    B.site = { x: s.x, z: s.z, name: s.name || '' };
+    B.siteName = s.name || '';
+    if (siteMarker) siteMarker.group.position.set(B.site.x, 0, B.site.z);
+    return true;
+  }
+
   function setupBomb() {
     const rules = MODE.rules;
-    // 玩家固定为蓝队进攻方，红队防守；安放点放在防守方一侧、离地图中心最远的可通行位置
-    const sp = G.map.spawns[FPS.TEAM_RED] || [];
-    const b = G.map.bounds;
-    const cx = (b.x0 + b.x1) / 2;
-    const cz = (b.z0 + b.z1) / 2;
-    let pick = sp[0] || { x: cx, z: cz };
-    let far = -1;
-    for (let i = 0; i < sp.length; i++) {
-      const d = Math.hypot(sp[i].x - cx, sp[i].z - cz);
-      if (d > far) {
-        far = d;
-        pick = sp[i];
+    // 地图带 sites 字段 → 多安放点，每回合随机选一个；否则沿用旧逻辑（红方出生点里离中心最远的可通行位置）
+    const mapSites = G.map.sites && G.map.sites.length ? G.map.sites : null;
+    let site;
+    if (mapSites) {
+      site = { x: mapSites[0].x, z: mapSites[0].z };
+    } else {
+      const sp = G.map.spawns[FPS.TEAM_RED] || [];
+      const b = G.map.bounds;
+      const cx = (b.x0 + b.x1) / 2;
+      const cz = (b.z0 + b.z1) / 2;
+      let pick = sp[0] || { x: cx, z: cz };
+      let far = -1;
+      for (let i = 0; i < sp.length; i++) {
+        const d = Math.hypot(sp[i].x - cx, sp[i].z - cz);
+        if (d > far) {
+          far = d;
+          pick = sp[i];
+        }
       }
+      const dx = cx - pick.x;
+      const dz = cz - pick.z;
+      const len = Math.hypot(dx, dz) || 1;
+      site = freeSpot(pick.x + (dx / len) * 2.6, pick.z + (dz / len) * 2.6);
     }
-    const dx = cx - pick.x;
-    const dz = cz - pick.z;
-    const len = Math.hypot(dx, dz) || 1;
-    const site = freeSpot(pick.x + (dx / len) * 2.6, pick.z + (dz / len) * 2.6);
     G.bomb = {
       round: 1,
       score: [0, 0], // [进攻方回合数, 防守方回合数]
@@ -1149,11 +1433,18 @@
       playerDeadT: 0,
       plantPos: null,
       site: site,
+      siteName: '',
+      sites: mapSites ? mapSites.map((s) => ({ x: s.x, z: s.z, name: s.name || '' })) : [],
+      planter: null, // 进攻方安放手（Bot 引用）：回合内固定，阵亡/失效才重选
+      posts: null, // 进攻方占位表：安放点周边 3~5 m 的分散站位（随本回合安放点变化）
+      postsSite: '', // 占位表对应的安放点坐标键
+      attackPlan: [], // 进攻方分工表：安放手之外的蓝方 Bot 各自负责的任务（回合内保持，阵亡才换人）
       rules: rules,
     };
     siteMarker = FPS.Gfx.buildSiteMarker(rules.siteRadius);
     siteMarker.group.position.set(site.x, 0, site.z);
     G.scene.add(siteMarker.group);
+    pickRoundSite();
   }
 
   function teardownBomb() {
@@ -1178,12 +1469,23 @@
     B.playerDeadT = 0;
     B.timer = rules.roundTime;
     B.bombTimer = rules.bombTime;
+    B.planter = null; // 每回合重新指定安放手
+    B.attackPlan = []; // 每回合重新分配进攻方分工（安放手之外的人）
+    B.posts = null; // 占位表随新安放点重算
+    B.postsSite = '';
+    pickRoundSite();
     for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
     for (let i = 0; i < G.bots.length; i++) {
       G.bots[i].bombTask = null;
       G.bots[i].taskProgress = 0;
+      G.bots[i].guardSite = null;
+      G.bots[i].postPos = null;
     }
-    FPS.HUD.banner('第 ' + B.round + ' 回合 · 进攻方安放 C4', '', 1.8);
+    FPS.HUD.banner(
+      '第 ' + B.round + ' 回合 · ' + (B.sites.length ? '本回合安放点：' + siteLabel() : '进攻方安放 C4'),
+      '',
+      1.8
+    );
   }
 
   function endRound(winner, reason) {
@@ -1200,6 +1502,8 @@
     for (let i = 0; i < G.bots.length; i++) {
       G.bots[i].bombTask = null;
       G.bots[i].taskProgress = 0;
+      G.bots[i].guardSite = null;
+      G.bots[i].postPos = null;
     }
     const atkWin = B.score[0] >= rules.roundsToWin;
     const defWin = B.score[1] >= rules.roundsToWin;
@@ -1237,7 +1541,243 @@
     endRound(1, 'C4 已被拆除');
   };
 
-  /** 分配炸弹任务：防守方拆包；玩家阵亡后由最近的进攻方队友代为安放（延迟 autoPlantDelay 秒） */
+  /** 防守方分点驻守：多安放点时把红方 Bot 分散到各个点，避免全部挤在同一个点 */
+  function assignGuardTasks() {
+    const B = G.bomb;
+    if (!B.sites.length) return;
+    const reds = [];
+    for (let i = 0; i < G.bots.length; i++) {
+      const b = G.bots[i];
+      if (b.alive && b.team === FPS.TEAM_RED) reds.push(b);
+    }
+    if (!reds.length) return;
+    // 驻守顺序：本回合的安放点优先，其余安放点依次轮换，保证本回合点位人多、别的点也有人
+    const order = [];
+    const active = B.site;
+    order.push(active);
+    for (let i = 0; i < B.sites.length; i++) {
+      const s = B.sites[i];
+      if (s.x !== active.x || s.z !== active.z) order.push(s);
+    }
+    for (let i = 0; i < reds.length; i++) {
+      const b = reds[i];
+      const slot = order[i % order.length];
+      b.bombTask = 'guard';
+      b.guardSite = { x: slot.x, z: slot.z, name: slot.name || '' };
+    }
+  }
+
+  /** 进攻方占位表：在本回合安放点周围 3~5 m 生成若干个可站立的分散站位（避开障碍，互相也拉开距离，且与安放点连通） */
+  function buildAttackPosts(site) {
+    const posts = [];
+    if (!site) return posts;
+    // 进攻方向：安放点 → 蓝方出生区。站位摆在进点这一侧（安放手进点的路线上），
+    // 两个站位左右分开，避免 4 个人挤在一个点上被集火。
+    const sp = (G.map.spawns && G.map.spawns[FPS.TEAM_BLUE]) || [];
+    let base = Math.random() * Math.PI * 2;
+    if (sp.length) {
+      let sx = 0;
+      let sz = 0;
+      for (let i = 0; i < sp.length; i++) {
+        sx += sp[i].x;
+        sz += sp[i].z;
+      }
+      sx /= sp.length;
+      sz /= sp.length;
+      base = Math.atan2(sz - site.z, sx - site.x);
+    }
+    const angles = [base + 0.55, base - 0.55, base + 1.15, base - 1.15, base + 2.2];
+    for (let k = 0; k < angles.length && posts.length < 5; k++) {
+      const a = angles[k];
+      const radii = [4.0, 3.4, 4.6];
+      for (let ri = 0; ri < radii.length; ri++) {
+        const x = site.x + Math.cos(a) * radii[ri];
+        const z = site.z + Math.sin(a) * radii[ri];
+        if (!FPS.Nav.isFree(G.grid, x, z)) continue;
+        // 与已选站位保持间距，避免两个人挤在同一个角落
+        let clash = false;
+        for (let p = 0; p < posts.length; p++) {
+          if (U.dist2D(posts[p].x, posts[p].z, x, z) < 2.5) {
+            clash = true;
+            break;
+          }
+        }
+        if (clash) break;
+        // 必须与安放点连通，否则 Bot 会站在墙那边永远走不到
+        if (G.grid && !FPS.Nav.findPath(G.grid, site.x, site.z, x, z)) break;
+        posts.push({ x: x, z: z });
+        break;
+      }
+    }
+    if (!posts.length) posts.push({ x: site.x + 3.5, z: site.z });
+    // 前进位（掩护位）：沿「安放点 → 蓝方出生区」的真实路线，离安放点约 25~35 m 的一带（中路交叉口）。
+    // 占位 Bot 先在这里占住（离安放点更远、靠近进攻方来路，路上不容易被打掉），等安放手进点再推进到自己的站位。
+    // 选点口径：① 必须走真实路线（沿 findPath 的路径细插值）② 离安放点 25~35 m
+    //          ③ 优先开阔的交叉口位置（八方 2.2 m 内可通行方向多 → 视野好、退路多）
+    //          ④ Nav 校验与安放点双向可达（走不到的点直接淘汰）。
+    let approach = [];
+    if (sp.length && G.grid) {
+      let sx = 0;
+      let sz = 0;
+      for (let i = 0; i < sp.length; i++) {
+        sx += sp[i].x;
+        sz += sp[i].z;
+      }
+      sx /= sp.length;
+      sz /= sp.length;
+      const path = FPS.Nav.findPath(G.grid, site.x, site.z, sx, sz);
+      if (path) {
+        const COVER_MIN = 25; // 掩护位离安放点的距离区间（米）
+        const COVER_MAX = 35;
+        // 开阔度：八方 2.2 m 内可通行方向越多 → 越像交叉口
+        const openDirs = (x, z) => {
+          let n = 0;
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2;
+            if (FPS.Nav.isFree(G.grid, x + Math.cos(a) * 2.2, z + Math.sin(a) * 2.2)) n++;
+          }
+          return n;
+        };
+        // 候选点：沿真实路线逐段细插值（首段 site→path[0] 只有直线可通行时才用，避免切墙角）
+        const cands = [];
+        for (let i = 0; i < path.length; i++) {
+          let ax, az, bx, bz;
+          if (i === 0) {
+            if (!FPS.Nav.lineFree(G.grid, site.x, site.z, path[0].x, path[0].z)) continue;
+            ax = site.x;
+            az = site.z;
+            bx = path[0].x;
+            bz = path[0].z;
+          } else {
+            ax = path[i - 1].x;
+            az = path[i - 1].z;
+            bx = path[i].x;
+            bz = path[i].z;
+          }
+          const len = Math.hypot(bx - ax, bz - az);
+          const steps = Math.max(1, Math.round(len / 0.5));
+          for (let k = 0; k <= steps; k++) {
+            const x = ax + (bx - ax) * (k / steps);
+            const z = az + (bz - az) * (k / steps);
+            const eu = Math.hypot(x - site.x, z - site.z);
+            if (eu < COVER_MIN || eu > COVER_MAX) continue;
+            if (!FPS.Nav.isFree(G.grid, x, z)) continue;
+            cands.push({ x: x, z: z, d: eu, open: openDirs(x, z) });
+          }
+        }
+        // 两个前进位：目标距离 ~27.5 / ~32.5 m，窗口内取最开阔的点，且彼此拉开 4 m 以上
+        const targets = [27.5, 32.5];
+        for (let ti = 0; ti < targets.length; ti++) {
+          let best = null;
+          for (let ci = 0; ci < cands.length; ci++) {
+            const c = cands[ci];
+            if (Math.abs(c.d - targets[ti]) > 2.5) continue;
+            if (!best || c.open > best.open) best = c;
+          }
+          if (!best) continue;
+          let clash = false;
+          for (let pi = 0; pi < approach.length; pi++) {
+            if (U.dist2D(approach[pi].x, approach[pi].z, best.x, best.z) < 4) {
+              clash = true;
+              break;
+            }
+          }
+          if (clash) continue;
+          // Nav 校验：与安放点双向可达
+          if (!FPS.Nav.findPath(G.grid, site.x, site.z, best.x, best.z)) continue;
+          if (!FPS.Nav.findPath(G.grid, best.x, best.z, site.x, site.z)) continue;
+          approach.push({ x: best.x, z: best.z });
+        }
+      }
+    }
+    for (let i = 0; i < posts.length; i++) posts[i].stage = approach[i] || null;
+    return posts;
+  }
+
+  /**
+   * 进攻方任务分工（仅多安放点地图）：安放手之外的蓝方 Bot 两人占点（'post'）+ 一人外围游走掩护（'flank'），
+   * 站位与安放点错开 3~5 m，避免 4 个人挤在一个点被集火。分工表回合内保持，只有 Bot 阵亡才换人补位。
+   */
+  function assignAttackTasks() {
+    const B = G.bomb;
+    if (!B.sites.length || !B.site) return;
+    const planter = B.planter;
+    // 占位表跟随本回合安放点（安放点回合内固定，占位表只需算一次）
+    const siteKey = B.site.x + ',' + B.site.z;
+    if (!B.posts || B.postsSite !== siteKey) {
+      B.posts = buildAttackPosts(B.site);
+      B.postsSite = siteKey;
+      B.attackPlan = [];
+    }
+    const plan = B.attackPlan || (B.attackPlan = []);
+    // 清理失效分工：阵亡 / 变成安放手 / 不再是蓝方
+    for (let i = plan.length - 1; i >= 0; i--) {
+      const e = plan[i];
+      if (!e.bot.alive || e.bot.team !== FPS.TEAM_BLUE || e.bot === planter) plan.splice(i, 1);
+    }
+    // 给没有分工的存活蓝方 Bot 补位：优先补空出来的位置
+    const used = {};
+    for (let i = 0; i < plan.length; i++) used[plan[i].slot] = true;
+    for (let i = 0; i < G.bots.length; i++) {
+      const b = G.bots[i];
+      if (!b.alive || b.team !== FPS.TEAM_BLUE || b === planter) continue;
+      let has = false;
+      for (let k = 0; k < plan.length; k++) {
+        if (plan[k].bot === b) {
+          has = true;
+          break;
+        }
+      }
+      if (has) continue;
+      let slot = -1;
+      for (let s = 0; s < B.posts.length; s++) {
+        if (!used[s]) {
+          slot = s;
+          break;
+        }
+      }
+      if (slot < 0) slot = plan.length % Math.max(1, B.posts.length); // 人多时循环复用外围位
+      used[slot] = true;
+      plan.push({ bot: b, slot: slot });
+    }
+    // 写回任务：前两个位置是定点占位（post），其余是外围游走掩护（flank）
+    for (let i = 0; i < plan.length; i++) {
+      const e = plan[i];
+      const p = B.posts[e.slot % B.posts.length];
+      if (!e.pos || e.pos.x !== p.x || e.pos.z !== p.z) e.pos = { x: p.x, z: p.z };
+      e.bot.bombTask = e.slot < 2 ? 'post' : 'flank';
+      e.bot.postPos = e.slot < 2 ? e.pos : null;
+      e.bot.postStage = e.slot < 2 ? p.stage || null : null;
+    }
+  }
+
+  /** 进攻方安放手选人：存活蓝方 Bot 里离「本回合安放点」最近的那个（老图无 sites，不走这里） */
+  function pickPlanter() {
+    const B = G.bomb;
+    if (!B || !B.sites.length || !B.site) return null;
+    let best = null;
+    let bestD = Infinity;
+    for (let i = 0; i < G.bots.length; i++) {
+      const b = G.bots[i];
+      if (!b.alive || b.team !== FPS.TEAM_BLUE) continue;
+      const d = U.dist2D(b.pos.x, b.pos.z, B.site.x, B.site.z);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  /** 玩家正在安放点按住 E → 玩家优先，安放 Bot 让位（只是暂缓执行，身份不变） */
+  function playerPlanting() {
+    const B = G.bomb;
+    if (!B || !B.site || !G.player.alive) return false;
+    if (!input.keys || !input.keys.KeyE) return false;
+    return U.dist2D(G.player.pos.x, G.player.pos.z, B.site.x, B.site.z) < B.rules.siteRadius;
+  }
+
+  /** 分配炸弹任务：防守方拆包；进攻方安放（多安放点地图：安放手回合内固定，老图沿用玩家阵亡后队友代安放） */
   function assignBombTasks() {
     const B = G.bomb;
     if (!B) return;
@@ -1259,9 +1799,31 @@
       }
       return;
     }
-    for (let i = 0; i < G.bots.length; i++) G.bots[i].bombTask = null;
-    // 玩家阵亡后延迟一段时间，队友才代为安放（给队友推进的时间，避免一上来就冲点位）
-    if (!G.player.alive && B.playerDeadT >= B.rules.autoPlantDelay) {
+    for (let i = 0; i < G.bots.length; i++) {
+      G.bots[i].bombTask = null;
+      G.bots[i].guardSite = null;
+      G.bots[i].postPos = null;
+    }
+    // 多安放点：防守方分点驻守
+    assignGuardTasks();
+    // 进攻方安放任务
+    if (B.sites.length) {
+      // 沙漠二号等多安放点地图：安放手回合内固定，只有安放手阵亡/失效时才重选（选人依据＝离本回合安放点最近）
+      let planter = B.planter;
+      if (!planter || !planter.alive || planter.team !== FPS.TEAM_BLUE) {
+        planter = pickPlanter();
+        B.planter = planter;
+        if (planter) planter.taskProgress = 0;
+      }
+      // 玩家在安放点按住 E 时玩家优先，Bot 让位（安放手身份不变，回合内不会换人）
+      if (planter && !playerPlanting()) {
+        planter.bombTask = 'plant';
+        planter.guardSite = null;
+      }
+      // 安放手之外的蓝方 Bot：占点 / 掩护分工（全部挂在 B.sites.length 之下，老图零影响）
+      assignAttackTasks();
+    } else if (!G.player.alive && B.playerDeadT >= B.rules.autoPlantDelay) {
+      // 老图沿用原逻辑：玩家阵亡后延迟一段时间，由离玩家尸体最近的队友代为安放
       let best = null;
       let bestD = Infinity;
       for (let i = 0; i < G.bots.length; i++) {
@@ -1273,7 +1835,10 @@
           best = b;
         }
       }
-      if (best) best.bombTask = 'plant';
+      if (best) {
+        best.bombTask = 'plant';
+        best.guardSite = null;
+      }
     }
   }
 
@@ -1413,30 +1978,72 @@
   G.getConfig = () => cfg;
 
   /* ---------- 伤害结算 ---------- */
-  /** 发射一发子弹：场景与角色命中检测、命中表现、曳光 */
+  /**
+   * 发射一发子弹：场景与角色命中检测、命中表现、曳光。
+   * 木箱（碰撞体带 pen 标记）可被子弹穿透：每穿一层伤害按枪械配置衰减（def.penKeep），
+   * 最多穿 def.penMax 层；墙/集装箱/油桶/管道/矿车等仍照常挡子弹。
+   */
   G.fireBullet = function (shooter, ox, oy, oz, dx, dy, dz, def) {
-    const hit = FPS.Physics.raycast(ox, oy, oz, dx, dy, dz, 220, G.map.colliders);
-    let bestT = hit ? hit.t : 220;
+    const MAX_T = 220;
+    const penMax = def.penMax || 0;
+    const penKeep = def.penKeep != null ? def.penKeep : 0.5;
+    let t = 0; // 已推进距离
+    let keep = 1; // 伤害系数（逐层相乘）
+    let block = null; // 最终挡住子弹的场景盒体
+    let bestT = MAX_T;
     let victim = null;
     let zone = null;
-    for (let i = 0; i < G.combatants.length; i++) {
-      const c = G.combatants[i];
-      if (!c.alive || !G.hostile(c, shooter)) continue;
-      const h = FPS.Physics.rayHitActor(ox, oy, oz, dx, dy, dz, bestT, c.pos, c.isPlayer ? c.crouch : 0);
-      if (h && h.t < bestT) {
-        bestT = h.t;
-        victim = c;
-        zone = h.zone;
+    // 逐段推进：每段先查「本段内有没有角色」，角色命中就停下（不再吃后面的木箱衰减）；
+    // 否则看场景：木箱可穿透（衰减后继续），其它盒体挡住子弹。
+    for (let seg = 0; seg <= penMax; seg++) {
+      const h = FPS.Physics.raycast(ox + dx * t, oy + dy * t, oz + dz * t, dx, dy, dz, MAX_T - t, G.map.colliders);
+      const segEnd = h ? t + h.t : MAX_T;
+      // 本段内的角色命中
+      let segVictim = null;
+      let segZone = null;
+      let segT = segEnd;
+      for (let i = 0; i < G.combatants.length; i++) {
+        const c = G.combatants[i];
+        if (!c.alive || !G.hostile(c, shooter)) continue;
+        const ah = FPS.Physics.rayHitActor(ox, oy, oz, dx, dy, dz, segEnd, c.pos, c.isPlayer ? c.crouch : 0);
+        if (ah && ah.t < segT) {
+          segT = ah.t;
+          segVictim = c;
+          segZone = ah.zone;
+        }
       }
+      if (segVictim) {
+        victim = segVictim;
+        zone = segZone;
+        bestT = segT;
+        break;
+      }
+      if (!h) {
+        bestT = MAX_T;
+        break;
+      }
+      if (h.box.pen && seg < penMax) {
+        // 穿透木箱：出命中表现（木屑），伤害衰减，继续向后打
+        const hx = ox + dx * (t + h.t);
+        const hy = oy + dy * (t + h.t);
+        const hz = oz + dz * (t + h.t);
+        E.impact(hx, hy, hz, h.nx, h.ny, h.nz, h.box.kind);
+        keep *= penKeep;
+        t += h.t + 0.002;
+        continue;
+      }
+      block = h;
+      bestT = segEnd;
+      break;
     }
     const px = ox + dx * bestT;
     const py = oy + dy * bestT;
     const pz = oz + dz * bestT;
     if (victim) {
       const mul = zone === 'head' ? def.headMul : zone === 'leg' ? def.legMul : 1;
-      G.damage(victim, shooter, def.damage * mul, zone, px, py, pz, dx, dy, dz);
-    } else if (hit) {
-      E.impact(px, py, pz, hit.nx, hit.ny, hit.nz, hit.box.kind);
+      G.damage(victim, shooter, def.damage * mul * keep, zone, px, py, pz, dx, dy, dz);
+    } else if (block) {
+      E.impact(px, py, pz, block.nx, block.ny, block.nz, block.kind);
     }
     if (shooter.isPlayer) E.muzzleWorld(G.camera, _m);
     else shooter.model.muzzleWorld(_m);
@@ -1540,9 +2147,9 @@
         const inSite = U.dist2D(p.pos.x, p.pos.z, B.site.x, B.site.z) < B.rules.siteRadius;
         if (inSite) {
           const pct = Math.round((B.plantProg / B.rules.plantTime) * 100);
-          FPS.HUD.prompt('按住 E 安放 C4　' + pct + '%');
+          FPS.HUD.prompt(B.siteName ? '按住 E 在' + siteLabel() + '安放 C4　' + pct + '%' : '按住 E 安放 C4　' + pct + '%');
         } else {
-          FPS.HUD.prompt('');
+          FPS.HUD.prompt(B.sites.length ? '本回合安放点：' + siteLabel() : '');
         }
       } else {
         FPS.HUD.prompt('');
@@ -1728,6 +2335,51 @@
           update(step);
         }
         return { state: state, timeLeft: G.timeLeft };
+      },
+      /** 复活选点测量：切换算法、读取距离统计 */
+      spawnAlgo: {
+        get() { return spawnAlgo; },
+        set(v) { spawnAlgo = v === 'old' ? 'old' : 'new'; },
+      },
+      /** 切换地图（测量时遍历所有地图） */
+      setMap(id) {
+        loadMap(id);
+        cfg.map = id;
+        return FPS.MAPS.map((m) => m.id);
+      },
+      setMode(mode) {
+        cfg.mode = mode;
+        MODE = resolveMode();
+        return MODE.id;
+      },
+      resetSpawnLog() { spawnLog.length = 0; },
+      spawnSummary: spawnSummary,
+      /** 模拟一次复活：把指定目标（默认随机存活者）放倒并立刻复活，统计其落点 */
+      probeSpawn(count, team) {
+        count = count || 30;
+        for (let i = 0; i < count; i++) {
+          const pool = G.combatants.filter((c) => c.alive && (team === undefined || c.team === team));
+          if (!pool.length) break;
+          const c = pool[(Math.random() * pool.length) | 0];
+          c.alive = false;
+          c.respawnTimer = 0;
+          spawn(c);
+        }
+        return spawnSummary();
+      },
+      /** 敌人随机散布在地图上，用于制造"复活点离敌人很近"的极端场景 */
+      scatterEnemies(n) {
+        const b = G.map.bounds;
+        const pool = G.combatants.filter((c) => c.alive && !c.isPlayer);
+        for (let i = 0; i < pool.length && i < (n || pool.length); i++) {
+          const c = pool[i];
+          c.pos.set(
+            b.x0 + Math.random() * (b.x1 - b.x0),
+            0,
+            b.z0 + Math.random() * (b.z1 - b.z0)
+          );
+        }
+        return pool.length;
       },
     };
   }

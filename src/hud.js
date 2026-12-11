@@ -26,6 +26,7 @@
       'hud', 'scoreBlue', 'scoreRed', 'nameBlue', 'nameRed', 'matchTarget', 'matchTimer', 'radar', 'killfeed', 'crosshair',
       'hitmarker', 'scope', 'dmgVignette', 'dmgDir', 'floaters', 'killPopup', 'healthBox', 'healthNum',
       'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'invuln', 'invulnText', 'prompt',
+      'scoreboard', 'sbMode', 'sbBody', 'sbFootL', 'sbFootR',
     ].forEach((id) => (els[id] = $(id)));
     radarCtx = els.radar.getContext('2d');
 
@@ -85,6 +86,7 @@
     els.prompt.classList.remove('show');
     els.matchTimer.classList.remove('danger');
     H.vignette = 0;
+    H.showScoreboard(false);
   };
 
   /** 按模式计算比分板内容：{ l, r, ln, rn } */
@@ -377,6 +379,15 @@
       radarAcc = 0;
       drawRadar();
     }
+
+    // 战绩面板：显示期间按 10Hz 刷新，保证数字与游戏内统计同步
+    if (scoreboardOn) {
+      sbAcc += dt;
+      if (sbAcc >= 0.1) {
+        sbAcc = 0;
+        renderScoreboard();
+      }
+    }
   };
 
   /* ---------- 雷达 ---------- */
@@ -461,6 +472,106 @@
     ctx.beginPath();
     ctx.arc(c, c, R, 0, Math.PI * 2);
     ctx.stroke();
+  }
+
+  /* ---------- 战绩面板（按住 Tab 显示，松开隐藏） ---------- */
+  let scoreboardOn = false;
+  let sbAcc = 0;
+
+  /** 按住 Tab 显示 / 松开隐藏；只切显示，不影响任何游戏状态 */
+  H.showScoreboard = function (v) {
+    scoreboardOn = !!v;
+    els.scoreboard.classList.toggle('hidden', !scoreboardOn);
+    if (scoreboardOn) renderScoreboard();
+  };
+
+  /** 面板是否处于显示状态（输入层判断用） */
+  H.scoreboardVisible = function () {
+    return scoreboardOn;
+  };
+
+  /** 玩家所在分组标题与配色；感染模式按“人类/感染”分，其余按阵营分 */
+  function groupsOf(g) {
+    const mode = g.mode;
+    if (mode && mode.ffa) return [{ title: '全部选手', cls: '', test: () => true }];
+    if (mode && mode.infection) {
+      return [
+        { title: '人类', cls: 'b', test: (c) => !c.infected },
+        { title: '感染', cls: 'r', test: (c) => !!c.infected },
+      ];
+    }
+    return [
+      { title: FPS.TEAM_NAME[0], cls: 'b', test: (c) => c.team === 0 },
+      { title: FPS.TEAM_NAME[1], cls: 'r', test: (c) => c.team !== 0 },
+    ];
+  }
+
+  /** 单行 HTML：阵营标签 + 名字 + 击杀 + 死亡 + 状态 */
+  function sbRow(c) {
+    const mode = game.mode;
+    const ffa = !!(mode && mode.ffa);
+    const tagCls = mode && mode.infection ? (c.infected ? 'inf' : 'human') : '';
+    const tag = mode && mode.infection ? '<span class="tag ' + tagCls + '">' + (c.infected ? '感染' : '人类') + '</span>' : '';
+    const teamCls = ffa ? '' : c.team === 0 ? 'b' : 'r';
+    return (
+      '<tr class="' + (c.isPlayer ? 'me' : '') + (c.alive ? '' : ' dead') + '">' +
+      '<td class="' + teamCls + '">' + c.name + tag + '</td>' +
+      '<td class="num">' + c.kills + '</td>' +
+      '<td class="num">' + c.deaths + '</td>' +
+      '<td class="num">' + (c.alive ? '存活' : '阵亡') + '</td>' +
+      '</tr>'
+    );
+  }
+
+  /** 组内排序：击杀多者在前，玩家置顶 */
+  function sbSort(list) {
+    return list.slice().sort((a, b) => {
+      if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
+      return b.kills - a.kills || a.deaths - b.deaths;
+    });
+  }
+
+  function renderScoreboard() {
+    const g = game;
+    if (!g || !g.combatants) return;
+    const mode = g.mode;
+    const groups = groupsOf(g);
+    let html = '';
+    for (let i = 0; i < groups.length; i++) {
+      const gr = groups[i];
+      const list = sbSort(g.combatants.filter(gr.test));
+      if (!list.length) continue;
+      html += '<div class="sbTeam ' + gr.cls + '">' + gr.title + ' · ' + list.length + ' 人</div>';
+      html +=
+        '<table class="sbTable"><thead><tr><th>玩家</th><th style="text-align:right">击杀</th>' +
+        '<th style="text-align:right">死亡</th><th style="text-align:right">状态</th></tr></thead><tbody>' +
+        list.map(sbRow).join('') +
+        '</tbody></table>';
+    }
+    els.sbBody.innerHTML = html;
+
+    const md = FPS.MODES.find((x) => x.id === (mode && mode.id));
+    els.sbMode.textContent = md ? md.label : '';
+
+    // 底部：队伍比分 / 玩家爆头（沿用游戏内已有统计口径）
+    let left = '';
+    if (mode && mode.ffa) {
+      left = '你的击杀 ' + g.player.kills;
+    } else if (mode && mode.infection) {
+      let humans = 0;
+      let infected = 0;
+      for (let i = 0; i < g.combatants.length; i++) {
+        if (g.combatants[i].infected) infected++;
+        else humans++;
+      }
+      left = '人类 ' + humans + ' · 感染 ' + infected;
+    } else if (mode && mode.waves) {
+      left = '第 ' + (g.wave || 0) + ' 波';
+    } else {
+      left = FPS.TEAM_NAME[0] + ' ' + g.score[0] + ' : ' + g.score[1] + ' ' + FPS.TEAM_NAME[1];
+    }
+    els.sbFootL.textContent = left;
+    els.sbFootR.textContent = '你的爆头 ' + (g.headshots || 0) + ' · 按住 Tab 查看';
   }
 
   /* ---------- 结算 ---------- */

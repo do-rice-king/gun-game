@@ -4,7 +4,6 @@
   const FPS = window.FPS;
   const U = FPS.U;
   const P = FPS.PLAYER;
-  const HALF_H = P.height / 2;
   const DEG = Math.PI / 180;
 
   function Player(game) {
@@ -18,6 +17,10 @@
     this.deathT = 0;
     this.bobT = 0;
     this.crouch = 0; // 0 站立 ~ 1 完全下蹲
+    this.footLift = 0; // 收脚量：碰撞体下沿（脚底）相对模型脚底抬起的高度
+    this.tuckAllowed = 0; // 是否允许收脚（只有在空中按下蹲键才置位）
+    this.crouchHeld = 0; // 上一帧蹲键是否按住
+    this.groundY = null; // 贴地时碰撞体下沿（地面）高度
   }
   Player.prototype = Object.create(FPS.Combatant.prototype);
   Player.prototype.constructor = Player;
@@ -46,6 +49,17 @@
     if (this.crouch < 0.002) this.crouch = 0;
     else if (this.crouch > 0.998) this.crouch = 1;
     const eye = U.lerp(P.eye, P.crouchEye, this.crouch);
+
+    // 跳蹲上箱：只有「离地后在空中按下蹲键」才收脚，地面按住蹲键再跳不触发
+    const crouchHeld = wantCrouch;
+    if (crouchHeld && !this.crouchHeld) this.tuckAllowed = this.onGround ? 0 : 1;
+    if (!crouchHeld) this.tuckAllowed = 0;
+    this.crouchHeld = crouchHeld;
+    const wantTuck = crouchHeld && this.tuckAllowed && !this.onGround ? P.tuckLift : 0;
+    const prevLift = this.footLift;
+    this.footLift = U.damp(this.footLift, wantTuck, P.tuckLerp, dt);
+    if (this.footLift < 0.002) this.footLift = 0;
+    else if (this.footLift > P.tuckLift - 0.002) this.footLift = P.tuckLift;
 
     // 视角
     const zoom = g.fov / P.fov;
@@ -86,9 +100,28 @@
     this.vel.y = Math.max(-25, this.vel.y - P.gravity * dt);
     const dy = (vy0 + this.vel.y) * 0.5 * dt;
 
-    const c = _center.set(this.pos.x, this.pos.y + HALF_H, this.pos.z);
-    const res = FPS.Physics.moveActor(c, P.radius, HALF_H, P.radius, this.vel.x * dt, dy, this.vel.z * dt, g.map.colliders);
-    this.pos.set(c.x, c.y - HALF_H, c.z);
+    // 贴地时脚底粘回地面：收脚解除后脚底平滑抬起，避免半个身子陷进箱体
+    if (this.onGround && this.groundY !== null) {
+      const target = this.groundY - this.footLift;
+      if (Math.abs(target - this.pos.y) < 0.6) {
+        if (this.footLift < prevLift) {
+          // 头顶有障碍时无法完全站起，保留部分收脚
+          const footY = this.groundY - this.footLift;
+          const room = headRoom(this.pos.x, footY, this.pos.z, g.map.colliders, footY + (P.height - this.footLift));
+          const minLift = Math.max(0, P.height - room);
+          if (this.footLift < minLift) this.footLift = minLift;
+        }
+        this.pos.y = this.groundY - this.footLift;
+      } else {
+        this.groundY = null; // 位置被外部重置（复活/传送），等下一次落地重新同步
+      }
+    }
+
+    // 碰撞盒：站立时高 P.height；收脚时下沿（脚底）抬高 footLift，头顶高度不变
+    const hy = (P.height - this.footLift) / 2;
+    const c = _center.set(this.pos.x, this.pos.y + this.footLift + hy, this.pos.z);
+    const res = FPS.Physics.moveActor(c, P.radius, hy, P.radius, this.vel.x * dt, dy, this.vel.z * dt, g.map.colliders);
+    this.pos.set(c.x, c.y - hy - this.footLift, c.z);
     if (res.hitX) this.vel.x = 0;
     if (res.hitZ) this.vel.z = 0;
     if (res.ceil && this.vel.y > 0) this.vel.y = 0;
@@ -98,8 +131,11 @@
         this.dipVel -= Math.min(1.6, -this.vel.y * 0.12);
       }
       this.vel.y = 0;
+      this.groundY = c.y - hy; // 贴地高度（碰撞体下沿）
     }
     this.onGround = res.ground;
+    // 落地后按住蹲键再跳不再收脚
+    if (res.ground) this.tuckAllowed = 0;
 
     // 脚步声
     const hs = Math.hypot(this.vel.x, this.vel.z);
@@ -145,6 +181,19 @@
   };
 
   const _center = new THREE.Vector3();
+
+  /** 脚底之上的净空高度：只统计底面高于头顶的碰撞体（真正的天花板，同高度的墙不算） */
+  function headRoom(x, footY, z, colliders, headY) {
+    let room = P.height;
+    const r = P.radius;
+    for (let i = 0; i < colliders.length; i++) {
+      const b = colliders[i];
+      if (x + r > b.min.x && x - r < b.max.x && z + r > b.min.z && z - r < b.max.z) {
+        if (b.min.y > headY - 0.05 && b.min.y - footY < room) room = b.min.y - footY;
+      }
+    }
+    return room;
+  }
 
   FPS.Player = Player;
 })();
