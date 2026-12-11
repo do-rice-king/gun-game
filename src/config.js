@@ -9,9 +9,10 @@
 
   /* ---------- 感染模式共用参数 ---------- */
   FPS.INFECTION_RULES = {
-    prepTime: 15, // 开局准备期（秒）：期间可按 F 切换变身概率加成
-    boostChance: 0.5, // 玩家按 F 后成为首名感染者的概率
-    infectedRespawn: 1, // 感染者阵亡后复活延迟（秒）
+    prepTime: 15, // 开局准备期（秒）：期间可按 F 一次性承诺成为首名感染者
+    // P0-21：原 boostChance=0.5 的「概率加成」已废弃。承诺制下按 F 必定成为首名感染者，
+    // 不按 F 则玩家被排除出首名抽取池，形成「保命 vs 赌一把」的真实取舍。
+    infectedRespawn: 4, // 感染者阵亡后复活延迟（秒）；原 1 秒造成清不掉的无尽拉锯
     meleeRange: 1.8, // 感染者近战判定距离
     meleeCooldown: 0.8, // 近战判定间隔（秒）
   };
@@ -564,7 +565,17 @@
   FPS.BAG_NAME_MAX = 12;
 
   /** 金币：击杀 / 爆头击杀 / 胜负结算 / 生存波次，start 为新存档初始金币 */
-  FPS.ECONOMY = { start: 999999, kill: 10, headshot: 5, win: 60, draw: 30, lose: 20, wave: 15 };
+  // P0-17：原 start=999999 让解锁经济完全空转。新档给 2000，够首局买一把中档枪。
+  FPS.ECONOMY = { start: 2000, kill: 15, headshot: 5, win: 100, draw: 50, lose: 40, wave: 20 };
+
+  // P0-17：付费枪原始总价约 32400，按每局约 200 金币计算需 160 局，成长曲线过长。
+  // 统一按 0.45 缩放并取整到 50，总价约 14500，目标 40–60 局解锁主线枪；各枪相对关系不变。
+  (function scalePrices() {
+    for (const wid in FPS.WEAPONS) {
+      const w = FPS.WEAPONS[wid];
+      if (w.price > 0) w.price = Math.max(100, Math.round((w.price * 0.45) / 50) * 50);
+    }
+  })();
 
   /** 可选对局时长（秒） */
   FPS.TIME_OPTIONS = [
@@ -593,13 +604,13 @@
    */
   FPS.MODES = [
     { id: 'respawn', label: '团队竞技', desc: '阵亡后按复活时间重生，时间到按队伍比分判定' },
-    { id: 'combat', label: '竞技模式', desc: '阵亡后不复活，歼灭一方即获胜' },
+    { id: 'combat', label: '竞技模式', desc: '限时计分，歼灭一方获胜可提前结束；阵亡后不复活' },
     { id: 'ffa', label: '个人竞技', desc: '各自为战互相击杀，时间到按击杀数排名' },
     { id: 'survival', label: '生存模式', desc: '独自面对一波波敌人，撑过更多波次' },
     { id: 'bomb', label: '爆破模式', desc: '进攻方安放 C4，防守方拆除，先胜 5 回合者获胜' },
     { id: 'infection_classic', label: '经典感染', desc: '15 秒后出现 1 名感染者；玩家固定人类，被感染者近战击倒后转感染方' },
-    { id: 'infection', label: '感染模式', desc: '开局 15 秒准备期按 F 切换“变身概率 +50%”；人类被击倒后转感染方' },
-    { id: 'infection_defense', label: '感染防守', desc: '15 秒后感染者成波来袭；人类按当前复活时间重生，撑到时间结束即胜' },
+    { id: 'infection', label: '感染模式', desc: '准备期按 F 自愿成为首名感染者（近战一击转化、复活更快）；不按则不会被抽中，但需躲避感染体' },
+    { id: 'infection_defense', label: '感染防守', desc: '15 秒后感染者成波来袭；每名人类有 2 次倒地机会，全员被感染即失败，撑到时间结束即胜' },
   ];
 
   /** 各模式的专属参数 */
@@ -630,6 +641,7 @@
       perWave: 1,
       maxWave: 8,
       breakTime: 4,
+      humanRevives: 2, // P0-18：每名人类 2 次倒地机会，用完才被真正感染
     }),
   };
 
@@ -653,20 +665,29 @@
         : key === 'bomb'
         ? { level: 'off', note: '爆破模式阵亡后等待下一回合，复活时间设置不生效。' }
         : inf
-        ? { level: 'partial', note: '仅决定人类复活时间；感染者固定 ' + FPS.INFECTION_RULES.infectedRespawn + ' 秒复活。' }
+        ? { level: 'off', note: '感染模式下人类被近战命中即转化，不走复活时间；感染者固定 ' + r.infectedRespawn + ' 秒复活。' }
         : { level: 'on', note: '' },
       people: key === 'survival'
         ? { level: 'off', note: '生存模式按波次投放敌人，双方人数设置不生效。' }
+        : key === 'ffa'
+        ? { level: 'partial', note: '个人竞技无固定阵营：对手数量单独设置，蓝/红配色仅用于区分外观。' }
+        : key === 'infection_defense'
+        ? { level: 'partial', note: '仅队友数量生效（玩家 + 队友 = 人类总数）；感染体按波次投放，敌方人数不生效。' }
+        : inf
+        ? { level: 'partial', note: '开局全员人类，人数决定参战总数；准备期后随机出现感染者，无固定敌我人数。' }
+        : key === 'bomb'
+        ? { level: 'on', note: '蓝队为进攻方（含你），红队为防守方。' }
         : { level: 'on', note: '' },
     };
     const rules = [];
     if (inf) {
       rules.push({ k: '准备期', v: r.prepTime + ' 秒' });
-      if (key === 'infection') rules.push({ k: 'F 键变身概率', v: Math.round(r.boostChance * 100) + '%' });
+      if (key === 'infection') rules.push({ k: 'F 键', v: '承诺制：按 F 必定成为首名感染者' });
       if (r.initialInfected) rules.push({ k: '初始感染者', v: r.initialInfected + ' 名' });
       rules.push({ k: '感染者复活', v: r.infectedRespawn + ' 秒' });
       rules.push({ k: '近战范围', v: r.meleeRange + ' 米' });
       if (key === 'infection_defense') {
+        rules.push({ k: '倒地机会', v: r.humanRevives + ' 次 / 人' });
         rules.push({ k: '首波感染者', v: r.firstWave + ' 名' });
         rules.push({ k: '每波递增', v: '+' + r.perWave });
         rules.push({ k: '同屏上限', v: r.maxWave + ' 名' });
@@ -699,6 +720,7 @@
   FPS.DEFAULTS = {
     blue: 5,
     red: 5,
+    bots: 9, // P0-22：个人竞技专用，各自为战时的对手总数（1–9）
     difficulty: 'normal',
     quality: 'ultra',
     timeLimit: 300,

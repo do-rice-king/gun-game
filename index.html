@@ -333,8 +333,7 @@
     .mini.buy:hover:not(:disabled) { background: rgba(255, 209, 102, .26); }
     .mini:disabled { opacity: .38; cursor: not-allowed; }
     .bag.empty { opacity: .4; }
-    .section.disabled .row { opacity: .35; pointer-events: none; }
-    .section.disabled h3::after { content: ' · 本模式不适用'; font-size: 11px; font-weight: 400; color: #ff8a7a; }
+    /* P1-94：原 .section.disabled 规则是死 CSS（game.js 只用 hidden 整块隐藏），已移除；partial 角标仍生效 */
     .section.partial h3::after { content: ' · 部分生效'; font-size: 11px; font-weight: 400; color: #ffd166; }
     .cfg-note { font-size: 11px; line-height: 1.5; margin-top: 5px; color: #ffb3a6; }
     .section.partial .cfg-note { color: #ffd166; }
@@ -534,9 +533,9 @@
       <button class="secondary" id="btnSettings">设置</button>
 
       <div class="keys">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 开镜<br />
-        <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换主武器 / 副武器 / 近战　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>B</kbd> 选择背包<br />
-        <kbd>R</kbd> 换弹　<kbd>E</kbd> 安放 / 拆除 C4　<kbd>Esc</kbd> 选项
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd>/<kbd>Z</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 开镜<br />
+        <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换武器　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>B</kbd> 选择背包<br />
+        <kbd>E</kbd> 按住安放 C4（仅爆破进攻方）　<kbd>F</kbd> 承诺成为首名感染者（感染模式准备期）　<kbd>Tab</kbd> 按住看战绩　<kbd>Esc</kbd> 选项
       </div>
     </div>
   </div>
@@ -614,19 +613,30 @@
             </div>
 
             <div class="section" id="peopleRow">
-              <h3>双方人数（总人数上限 10）</h3>
-              <div class="row">
+              <h3 id="peopleTitle">双方人数（总人数上限 10）</h3>
+              <div class="row" id="peopleSteppers">
                 <div class="stepper">
-                  <span class="who b">我方</span>
+                  <span class="who b" id="blueWho">我方</span>
                   <button id="blueMinus">−</button><span class="val" id="blueVal">5</span><button id="bluePlus">+</button>
                 </div>
-                <div class="stepper">
-                  <span class="who r">敌方</span>
+                <div class="stepper" id="redStepper">
+                  <span class="who r" id="redWho">敌方</span>
                   <button id="redMinus">−</button><span class="val" id="redVal">5</span><button id="redPlus">+</button>
                 </div>
                 <span class="total">总计 <span id="totalVal">10 / 10</span></span>
               </div>
-              <div class="row" style="margin-top: 12px">
+              <div class="row hidden" id="ffaRow">
+                <button class="chip" data-bots="1">1 名对手</button>
+                <button class="chip" data-bots="2">2 名对手</button>
+                <button class="chip" data-bots="3">3 名对手</button>
+                <button class="chip" data-bots="4">4 名对手</button>
+                <button class="chip" data-bots="5">5 名对手</button>
+                <button class="chip" data-bots="6">6 名对手</button>
+                <button class="chip" data-bots="7">7 名对手</button>
+                <button class="chip" data-bots="8">8 名对手</button>
+                <button class="chip" data-bots="9">9 名对手</button>
+              </div>
+              <div class="row" style="margin-top: 12px" id="peoplePresets">
                 <button class="chip" data-blue="1" data-red="1">1 v 1</button>
                 <button class="chip" data-blue="2" data-red="2">2 v 2</button>
                 <button class="chip" data-blue="2" data-red="3">2 v 3</button>

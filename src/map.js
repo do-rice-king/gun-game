@@ -542,10 +542,17 @@
       spawns[1].push({ x: 23.6, z: z, yaw: Math.PI / 2 });
     });
 
+    // P0-19：爆破包点。两点均在可通行空地，距双方出生点约 18.5 / 32.5 m
+    const sites = [
+      { x: -7, z: -4, name: 'A' },
+      { x: 7, z: 4, name: 'B' },
+    ];
+
     return {
       group: group,
       colliders: colliders,
       spawns: spawns,
+      sites: sites,
       radarRects: radarRects,
       detail: detail,
       bounds: DECK,

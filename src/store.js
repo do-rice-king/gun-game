@@ -7,6 +7,8 @@
   const S = (FPS.Store = {});
   let mem = null;
   let settingsMem = null;
+  /** 开发调试开关：?rich 时把金币拉满，便于测试全武器解锁；正常游玩不受影响 */
+  const DEV_RICH = /[?&]rich\b/.test(window.location.search);
 
   /** 初始自带武器：价格为 0 的武器 */
   function starters() {
@@ -53,6 +55,9 @@
     const d = blank();
     if (!raw || typeof raw !== 'object') return d;
     if (Number.isFinite(raw.coins) && raw.coins >= 0) d.coins = Math.floor(raw.coins);
+    // P0-17 存档迁移：旧开发版把初始金币写死为 999999，读取时重置为正常经济起点
+    if (d.coins >= 999999) d.coins = FPS.ECONOMY.start;
+    if (DEV_RICH) d.coins = 999999;
     if (Array.isArray(raw.owned)) {
       raw.owned.forEach((id) => {
         if (FPS.WEAPONS[id] && d.owned.indexOf(id) < 0) d.owned.push(id);
@@ -223,6 +228,7 @@
     if (Number.isFinite(raw.blue)) d.blue = Math.round(clamp(raw.blue, 1, 5));
     if (Number.isFinite(raw.red)) d.red = Math.round(clamp(raw.red, 1, 5));
     if (d.blue + d.red > FPS.RULES.maxTotal) d.red = FPS.RULES.maxTotal - d.blue;
+    if (Number.isFinite(raw.bots)) d.bots = Math.round(clamp(raw.bots, 1, 9));
     if (FPS.TIME_OPTIONS.some((t) => t.sec === raw.timeLimit)) d.timeLimit = raw.timeLimit;
     if (FPS.RESPAWN_OPTIONS.some((t) => t.sec === raw.respawnDelay)) d.respawnDelay = raw.respawnDelay;
     if (FPS.DIFFICULTY[raw.difficulty]) d.difficulty = raw.difficulty;

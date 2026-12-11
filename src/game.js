@@ -471,6 +471,9 @@
     document.querySelectorAll('[data-respawn]').forEach((el) => {
       el.classList.toggle('active', +el.dataset.respawn === cfg.respawnDelay);
     });
+    document.querySelectorAll('[data-bots]').forEach((el) => {
+      el.classList.toggle('active', +el.dataset.bots === cfg.bots);
+    });
     // 按模式标注选项适用性：文案与判定都来自 modeDetails，避免与实际规则脱节
     // 不适用的配置整块隐藏（数值保留不清空，切回别的模式后原值还在）；部分生效的保留并给一行备注
     const details = FPS.modeDetails(cfg.mode);
@@ -486,6 +489,31 @@
     applyCfg('timeRow', 'timeNote', details.configs.time);
     applyCfg('respawnRow', 'respawnNote', details.configs.respawn);
     applyCfg('peopleRow', 'peopleNote', details.configs.people);
+    // P0-22/P0-23/P1-96：按模式切换人数区标题与控件，消除「个人竞技几 v 几」「感染防守敌方人数」的误导
+    const peopleTitle = $('peopleTitle');
+    const steppers = $('peopleSteppers');
+    const presets = $('peoplePresets');
+    const ffaRow = $('ffaRow');
+    const redStepper = $('redStepper');
+    const blueWho = $('blueWho');
+    const redWho = $('redWho');
+    if (peopleTitle) {
+      peopleTitle.textContent = MODE.ffa
+        ? '对手数量（各自为战）'
+        : MODE.infectionDefense
+        ? '队友数量'
+        : MODE.infection
+        ? '参战人数（开局全员人类）'
+        : MODE.bomb
+        ? '进攻方（含你）/ 防守方'
+        : '双方人数（总人数上限 10）';
+    }
+    if (steppers) toggleHidden(steppers, MODE.ffa);
+    if (presets) toggleHidden(presets, MODE.ffa || MODE.infectionDefense);
+    if (ffaRow) toggleHidden(ffaRow, !MODE.ffa);
+    if (redStepper) toggleHidden(redStepper, MODE.infectionDefense);
+    if (blueWho) blueWho.textContent = MODE.infectionDefense ? '队友' : MODE.bomb ? '进攻' : MODE.infection ? '人数' : '我方';
+    if (redWho) redWho.textContent = MODE.bomb ? '防守' : '敌方';
     const rulesEl = $('modeRules');
     if (rulesEl) {
       rulesEl.innerHTML = details.rules
@@ -517,18 +545,32 @@
     const time = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
     const resp = FPS.RESPAWN_OPTIONS.find((t) => t.sec === cfg.respawnDelay);
     const diff = FPS.DIFFICULTY[cfg.difficulty];
+    // P0-22/P0-23/P1-90：摘要按模式语义输出，不再一律「blue v red」
+    let peopleText;
+    if (MODE.ffa) peopleText = '共 ' + (cfg.bots + 1) + ' 人各自为战';
+    else if (MODE.infectionDefense) peopleText = '人类 ' + cfg.blue + ' 人 · 波次感染体';
+    else if (MODE.infection) peopleText = '参战 ' + (cfg.blue - 1 + cfg.red) + ' 人 · 随机出现感染者';
+    else if (MODE.bomb) peopleText = '进攻 ' + cfg.blue + ' · 防守 ' + cfg.red;
+    else if (c.people.level === 'off') peopleText = '波次敌人';
+    else peopleText = cfg.blue + ' v ' + cfg.red;
+    let respawnText;
+    if (c.respawn.level === 'off') {
+      respawnText = MODE.bomb
+        ? '回合内不复活'
+        : MODE.infection
+        ? '感染者固定 ' + FPS.INFECTION_RULES.infectedRespawn + ' 秒复活'
+        : MODE.waves
+        ? '阵亡即结束'
+        : '阵亡不复活';
+    } else {
+      respawnText = '复活 ' + (resp ? resp.label : cfg.respawnDelay + ' 秒');
+    }
     return [
       mode ? mode.label : cfg.mode,
       map.name,
-      c.people.level === 'off' ? '波次敌人' : cfg.blue + ' v ' + cfg.red,
+      peopleText,
       c.time.level === 'off' ? '回合制' : time ? time.label : cfg.timeLimit + ' 秒',
-      c.respawn.level === 'off'
-        ? MODE.bomb
-          ? '回合内不复活'
-          : MODE.waves
-          ? '阵亡即结束'
-          : '阵亡不复活'
-        : '复活 ' + (resp ? resp.label : cfg.respawnDelay + ' 秒'),
+      respawnText,
       diff ? diff.label : cfg.difficulty,
     ].join(' · ');
   }
@@ -737,9 +779,16 @@
     const cfgAllows = (key) => FPS.modeDetails(cfg.mode).configs[key].level !== 'off';
     document.querySelectorAll('[data-blue]').forEach((el) =>
       click(el, () => {
-        if (!cfgAllows('people')) return;
+        if (!cfgAllows('people') && !MODE.ffa) return;
         cfg.blue = +el.dataset.blue;
         cfg.red = +el.dataset.red;
+        renderMenu();
+      })
+    );
+    // P0-22：个人竞技的对手数量独立于 blue/red，避免「几 v 几」语义
+    document.querySelectorAll('[data-bots]').forEach((el) =>
+      click(el, () => {
+        cfg.bots = +el.dataset.bots;
         renderMenu();
       })
     );
@@ -1106,16 +1155,13 @@
         input.keys[e.code] = true;
         return;
       }
+      // P0-21：F 键改为一次性承诺——按了就必定成为首名感染者，不可取消；不按则排除出抽取池
       if (e.code === 'KeyF' && !input.keys.KeyF) {
-        if (MODE.infectionPlayer && G.prepLeft > 0 && G.player.alive) {
-          G.player.infectionBoost = !G.player.infectionBoost;
-          FPS.Audio.play('ui', 0.9);
-          FPS.HUD.prompt(
-            G.player.infectionBoost
-              ? '已开启 · 按 F 键取消感染概率加成（50%） · ' + Math.ceil(G.prepLeft) + 's'
-              : '按 F 键增加自己被感染概率（50%） · ' + Math.ceil(G.prepLeft) + 's',
-            G.player.infectionBoost
-          );
+        if (MODE.infectionPlayer && G.prepLeft > 0 && G.player.alive && !G.player.infectionBoost) {
+          G.player.infectionBoost = true;
+          FPS.Audio.play('start', 1.0);
+          FPS.HUD.banner('已承诺：你将成为首名感染者', 'danger', 2);
+          FPS.HUD.prompt('已承诺 · 近战一击转化，复活 ' + FPS.INFECTION_RULES.infectedRespawn + ' 秒 · ' + Math.ceil(G.prepLeft) + 's', true);
         }
       }
       input.keys[e.code] = true;
@@ -1401,7 +1447,8 @@
     c.pitch = 0;
     c.health = P.health;
     c.alive = true;
-    c.spawnProtect = R.spawnProtect;
+    // P0-20：感染者复活不再拿 2 秒出生保护，否则近战压制形同虚设、形成无限拉锯
+    c.spawnProtect = c.infected ? 0 : R.spawnProtect;
     if (c.isPlayer) {
       // 本次出生重新解锁背包；感染模式准备期结束后重生也不再解锁
       if (!(MODE.infection && G.infectionStarted)) attacked = false;
@@ -1427,6 +1474,10 @@
   function startMatch() {
     FPS.Audio.init();
     FPS.Audio.play('start', 0.9);
+    // P1-95：开局按模式规范化配置，避免「先选 5v5 再切模式」的残留值影响人数
+    const applicable = FPS.modeDetails(cfg.mode).configs;
+    if (applicable.time.level === 'off') cfg.timeLimit = FPS.DEFAULTS.timeLimit;
+    if (applicable.respawn.level === 'off') cfg.respawnDelay = FPS.DEFAULTS.respawnDelay;
     MODE = resolveMode();
     G.mode = MODE;
     clearBots();
@@ -1452,12 +1503,17 @@
       // 生存模式：玩家独自作战，敌人由波次系统投放
       G.player.team = FPS.TEAM_BLUE;
     } else if (MODE.ffa) {
-      // 个人竞技：所有 AI 与玩家互为敌人，阵营只用于外观配色
-      const total = cfg.blue - 1 + cfg.red;
-      for (let i = 0; i < total; i++) addBot(i % 2, i);
+      // P0-22：个人竞技只按「对手数量」生成 Bot，队伍色仅用于外观配色
+      for (let i = 0; i < cfg.bots; i++) addBot(i % 2, i);
     } else {
       for (let i = 0; i < cfg.blue - 1; i++) addBot(0, i);
       for (let i = 0; i < cfg.red; i++) addBot(1, i);
+    }
+
+    // P0-18：感染防守的倒地次数按参战人类初始化（包括玩家）
+    if (MODE.infectionDefense) {
+      const revives = MODE.rules.humanRevives || 0;
+      for (let i = 0; i < G.combatants.length; i++) G.combatants[i].revivesLeft = revives;
     }
 
     G.diff = FPS.DIFFICULTY[cfg.difficulty];
@@ -1595,9 +1651,25 @@
   G.infectCombatant = function (victim, attacker) {
     if (!victim || victim.infected || !victim.alive) return false;
     if (G.prepLeft > 0 && attacker) return false;
+    // P0-18：感染防守给每名人类 2 次倒地机会，用完才真正转化
+    if (MODE.infectionDefense && attacker && victim.revivesLeft > 0) {
+      victim.revivesLeft--;
+      victim.health = 35;
+      victim.spawnProtect = 1.2;
+      FPS.HUD.banner(
+        victim.isPlayer
+          ? '你被击倒！还剩 ' + victim.revivesLeft + ' 次机会'
+          : victim.name + ' 倒地（剩 ' + victim.revivesLeft + ' 次）',
+        'danger',
+        1.8
+      );
+      if (victim.isPlayer) FPS.Audio.play('spawn', 0.9);
+      return false;
+    }
     victim.infected = true;
     victim.team = FPS.TEAM_RED;
-    victim.health = P.health;
+    // P0-20：转化不再满血，保留当前血量（下限 45），避免一碰即满血滚雪球
+    victim.health = Math.max(45, Math.round(victim.health));
     victim.alive = true;
     victim.spawnProtect = 0;
     victim.respawnTimer = 0;
@@ -1692,7 +1764,7 @@
     return true;
   };
 
-  /** 准备期结束：随机挑选首名感染者；玩家按 F 时以 50% 概率直接被选中 */
+  /** 准备期结束：按承诺 / 随机挑选首名感染者，数量取 MODE.rules.initialInfected */
   function beginInfection() {
     if (G.infectionStarted) return;
     G.infectionStarted = true;
@@ -1702,19 +1774,27 @@
       FPS.HUD.banner('感染者来袭', 'danger', 2);
       return;
     }
-    let chosen = null;
-    if (MODE.infectionPlayer && G.player.infectionBoost && Math.random() < MODE.rules.boostChance) {
-      chosen = G.player;
+    const initial = Math.max(1, MODE.rules.initialInfected || 1); // P1-93：字段真正生效
+    const chosen = [];
+    // P0-21：按 F 承诺的玩家必定入选；未承诺的玩家不进入抽取池
+    if (MODE.infectionPlayer && G.player.infectionBoost && G.player.alive) chosen.push(G.player);
+    const pool = G.combatants.filter((c) => {
+      if (c.infected || !c.alive) return false;
+      if (c.isPlayer && (MODE.infectionClassic || MODE.infectionPlayer)) return false;
+      return true;
+    });
+    while (chosen.length < initial && pool.length) {
+      chosen.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
     }
-    if (!chosen) {
-      const pool = G.combatants.filter((c) => !c.infected && !(MODE.infectionClassic && c.isPlayer));
-      chosen = pool[Math.floor(Math.random() * pool.length)];
-    }
-    if (chosen) G.infectCombatant(chosen, null);
+    chosen.forEach((c) => G.infectCombatant(c, null));
     FPS.HUD.banner(
-      chosen ? (chosen.isPlayer ? '你成为首名感染者！' : chosen.name + ' 成为首名感染者') : '感染者出现',
+      chosen.indexOf(G.player) >= 0
+        ? '你成为首名感染者！近战命中即转化'
+        : chosen.length
+        ? chosen.map((c) => c.name).join('、') + ' 成为感染者'
+        : '感染者出现',
       'danger',
-      2.2
+      2.4
     );
   }
 
@@ -2293,7 +2373,8 @@
       coins:
         G.player.kills * FPS.ECONOMY.kill +
         G.headshots * FPS.ECONOMY.headshot +
-        cleared * (FPS.ECONOMY.wave || 15),
+        cleared * FPS.ECONOMY.wave +
+        (success ? FPS.ECONOMY.win : FPS.ECONOMY.lose), // P1-36：补回被 opt.coins 覆盖掉的胜负奖励
     });
   }
 
@@ -2535,8 +2616,8 @@
         if (MODE.infectionPlayer) {
           FPS.HUD.prompt(
             G.player.infectionBoost
-              ? '已开启 · 按 F 键取消感染概率加成（50%） · ' + sec + 's'
-              : '按 F 键增加自己被感染概率（50%） · ' + sec + 's',
+              ? '已承诺成为首名感染者 · 近战一击转化 · ' + sec + 's'
+              : '按 F 承诺成为首名感染者（近战一击转化 / 复活 ' + FPS.INFECTION_RULES.infectedRespawn + ' 秒）· 不按则不会被抽中 · ' + sec + 's',
             G.player.infectionBoost
           );
         } else {
@@ -2564,16 +2645,30 @@
       }
     }
 
-    // 感染模式：所有人类都被感染后，感染方获胜
+    // 感染模式：所有存活人类都被感染后，感染方获胜
     if (MODE.infection && !MODE.infectionDefense && G.infectionStarted) {
       let humans = 0;
       let infected = 0;
       for (let i = 0; i < G.combatants.length; i++) {
-        if (G.combatants[i].infected) infected++;
-        else humans++;
+        const c = G.combatants[i];
+        if (c.infected) infected++;
+        else if (c.alive) humans++; // P0-20：胜负只统计存活人类
       }
       if (humans === 0) {
         endInfection(false, humans, infected);
+        return;
+      }
+    }
+
+    // P0-18：感染防守失败条件——人类全部被感染/阵亡即判负，时间到仍判防守成功
+    if (MODE.infectionDefense && G.infectionStarted) {
+      let humans = 0;
+      for (let i = 0; i < G.combatants.length; i++) {
+        const c = G.combatants[i];
+        if (!c.infected && c.alive) humans++;
+      }
+      if (humans === 0) {
+        endSurvival(false);
         return;
       }
     }
@@ -2618,8 +2713,9 @@
         let humans = 0;
         let infected = 0;
         for (let i = 0; i < G.combatants.length; i++) {
-          if (G.combatants[i].infected) infected++;
-          else humans++;
+          const c = G.combatants[i];
+          if (c.infected) infected++;
+          else if (c.alive) humans++; // P0-20：只统计存活人类
         }
         endInfection(humans > 0, humans, infected);
       } else if (MODE.waves) {

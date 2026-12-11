@@ -290,10 +290,17 @@
     spawns[0].push({ x: -30.3, z: -10.8, yaw: -Math.PI / 2 });
     spawns[1].push({ x: 30.3, z: 10.8, yaw: Math.PI / 2 });
 
+    // P0-19：爆破包点（A/B 均在空地，距蓝/红出生约 20 / 40 m）
+    const sites = [
+      { x: -10, z: 0, name: 'A' },
+      { x: 10, z: 0, name: 'B' },
+    ];
+
     return {
       group: B.group,
       colliders: B.colliders,
       spawns: spawns,
+      sites: sites,
       radarRects: B.radarRects,
       detail: B.detail,
       bounds: D,
@@ -428,10 +435,17 @@
       spawns[1].push({ x: 27, z: z, yaw: Math.PI / 2 });
     });
 
+    // P0-19：爆破包点（在货区空地，距蓝/红出生约 15 / 39 m）
+    const sites = [
+      { x: -12, z: 3, name: 'A' },
+      { x: 12, z: 3, name: 'B' },
+    ];
+
     return {
       group: B.group,
       colliders: B.colliders,
       spawns: spawns,
+      sites: sites,
       radarRects: B.radarRects,
       detail: B.detail,
       bounds: D,
@@ -564,10 +578,17 @@
       spawns[1].push({ x: x, z: 21.5, yaw: 0 });
     });
 
+    // P0-19：爆破包点（中央环被碰撞墙封闭不可达，包点设在环外可达空地）
+    const sites = [
+      { x: -11.5, z: -5, name: 'A' },
+      { x: 12, z: -2, name: 'B' },
+    ];
+
     return {
       group: B.group,
       colliders: B.colliders,
       spawns: spawns,
+      sites: sites,
       radarRects: B.radarRects,
       detail: B.detail,
       bounds: D,
@@ -744,10 +765,17 @@
       spawns[1].push({ x: x, z: 33, yaw: 0 });
     });
 
+    // P0-19：爆破包点（矿车旁的空地，距蓝/红出生约 37 / 32 m）
+    const sites = [
+      { x: -11, z: 3, name: 'A' },
+      { x: 11, z: 3, name: 'B' },
+    ];
+
     return {
       group: B.group,
       colliders: B.colliders,
       spawns: spawns,
+      sites: sites,
       radarRects: B.radarRects,
       detail: B.detail,
       bounds: D,
@@ -924,10 +952,17 @@
       spawns[1].push({ x: 27, z: z, yaw: Math.PI / 2 });
     });
 
+    // P0-19：爆破包点（立柱阵列间的开阔工位，距双方出生均约 29 m）
+    const sites = [
+      { x: 0, z: 10, name: 'A' },
+      { x: -8, z: -10, name: 'B' },
+    ];
+
     return {
       group: B.group,
       colliders: B.colliders,
       spawns: spawns,
+      sites: sites,
       radarRects: B.radarRects,
       detail: B.detail,
       bounds: D,

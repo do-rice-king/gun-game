@@ -348,9 +348,11 @@ toMenu()                             game.js:1088
 
 ### 6.3.1 模式专属配置
 `renderMenu()` 调 `FPS.modeDetails(cfg.mode)`：
-- `configs.time/respawn/people` 的 `level` 决定对应配置区加 `disabled`（off）或 `partial` 类；原因写入 `#timeNote` / `#respawnNote` / `#peopleNote`。CSS 为 `.section.disabled .row`（早期写成 `.row.disabled` 而类加在 section 上，禁用实际失效，已修复）。
+- `configs.time/respawn/people` 的 `level`：`off` 用 `hidden` 整块隐藏，`partial` 加 `partial` 类并显示说明；原因写入 `#timeNote` / `#respawnNote` / `#peopleNote`。原 `.section.disabled` 规则是死 CSS（从未加过该类），已移除。
+- 人数区按模式动态换标题与控件：ffa 显示独立的「对手数量 1–9」（`#ffaRow`）、感染防守隐藏 red、爆破改为「进攻/防守」、感染改「参战人数」。`cfg.bots` 由 `data-bots` 维护。
 - `rules` 渲染到 `#modeRules`，展示该模式从 `MODE_RULES` 派生的专属参数。
-- `bindUI()` 的 `cfgAllows(key)` 在点击处理器里再做一次拦截，避免只靠 CSS 挡点击。感染模式的 `respawn` 为 `partial`（人类取菜单值，感染者取 `INFECTION_RULES.infectedRespawn`），因此仍可编辑。
+- `bindUI()` 的 `cfgAllows(key)` 在点击处理器里再做一次拦截。三个感染模式的 `respawn` 已改为 `off`（`cfg.respawnDelay` 在感染模式不可达）。
+- `startMatch()` 开头按 `modeDetails()` 规范化 cfg，清理切模式后的不适用项残留。
 
 ### 6.4 画质切换
 ```
