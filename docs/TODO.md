@@ -284,6 +284,7 @@ respawn 全项 `on` 准确；combat 的 people/respawn/time 标注与代码一�
 | P2-14 | GtaoPass 依赖私有 API | ⚠️ 部分修复 | `game.js:187-197/394-398` 仅 console.warn 且偏晚 → 见 P1-75 |
 | P2-15 | 仓库卫生 | ✅ 已修复 | `.gitignore` 已补；`.worktrees/modes` 仍存在待人工确认 |
 | P2-16 | 无构建步骤 | ⏸️ 未做 | 与 P1-79 合并跟踪 |
+| P2-17 | 枪模纯白（emissiveMap 缺失） | ✅ 已修复 | `glb.js` 按 factor×贴图渲染 emissive，补 AO/发光强度/alphaMode/UV1/顶点色；9 把受影响枪复测正常（`9e77bf6`） |
 
 ---
 

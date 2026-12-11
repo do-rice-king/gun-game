@@ -32,10 +32,12 @@
 - [修复] 生存/感染防守结算补回胜负奖励，不再被 `opt.coins` 吞掉（P1-36）
 - [修复] 开局按模式规范化配置，清理切模式后的不适用项残留（P1-95）
 - [修复] 竞技模式描述改为「限时计分，歼灭可提前结束」（P1-97）
+- [修复] 枪模纯白：`emissiveFactor=[1,1,1]` 未配 `emissiveMap`，导致 M870/SPAS12、MP5/Vector/UMP45、Deagle 共 9 把枪整枪白色自发光；改为按「factor × 贴图」渲染，无贴图时白色 factor 用黑色兜底（`9e77bf6`）
 
 ### 变更
 - [变更] 移除 `.section.disabled` 死 CSS；partial 角标仍生效（P1-94）
 - [变更] 感染模式描述、爆破包点说明、键位表与 README 同步到新规则
+- [变更] `glb.js` 补齐 glTF 材质特性：AO 遮蔽、`KHR_materials_emissive_strength`、alphaMode（MASK/BLEND）、`TEXCOORD_1`、`COLOR_0` 顶点色（`9e77bf6`）
 
 ### 文档
 - [文档] 新增多 Agent 并行审查报告 `docs/REVIEW_2026-12-11.md`，含 70+ 条改进项与证据
