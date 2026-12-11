@@ -27,6 +27,7 @@
       'hitmarker', 'scope', 'dmgVignette', 'dmgDir', 'floaters', 'killPopup', 'healthBox', 'healthNum',
       'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'invuln', 'invulnText', 'prompt',
       'scoreboard', 'sbMode', 'sbBody', 'sbFootL', 'sbFootR',
+      'loadout', 'loadoutBar', 'loadoutHint', 'loadoutTip',
     ].forEach((id) => (els[id] = $(id)));
     radarCtx = els.radar.getContext('2d');
 
@@ -45,19 +46,18 @@
     H.buildBags();
   };
 
-  /** 背包槽位条：按当前背包生成（含空槽位） */
+  /** 武器槽位条：按当前方案的三个槽位生成（空槽位灰显） */
   H.buildBags = function () {
     const bag = FPS.Store.bag();
     els.bags.innerHTML = '';
-    for (let i = 0; i < FPS.BAG_SLOTS; i++) {
-      const id = bag[i];
-      const w = id ? FPS.WEAPONS[id] : null;
+    FPS.SLOT_KEYS.forEach((key, i) => {
+      const w = bag[key] ? FPS.WEAPONS[bag[key]] : null;
       const el = document.createElement('div');
       el.className = 'bag' + (w ? '' : ' empty');
       el.dataset.slot = i;
       el.innerHTML = '<b>' + (i + 1) + '</b>' + (w ? w.name : '空');
       els.bags.appendChild(el);
-    }
+    });
   };
 
   H.show = function (v) {
@@ -218,6 +218,73 @@
     if (els.respawn.textContent !== text) els.respawn.textContent = text;
   };
 
+  /* ---------- 局内选包（B 键） ---------- */
+  let loKey = null;
+  let tipText = null;
+
+  /** 方案卡：键号 + 方案名 + 三槽缩略（文本一律走 textContent，方案名是玩家输入） */
+  function loCard(key, name, slots, cls) {
+    const el = document.createElement('div');
+    el.className = 'lo-card' + (cls || '');
+    if (key) {
+      const k = document.createElement('span');
+      k.className = 'lo-key';
+      k.textContent = key;
+      el.appendChild(k);
+    }
+    const n = document.createElement('span');
+    n.className = 'lo-name';
+    n.textContent = name;
+    el.appendChild(n);
+    const s = document.createElement('div');
+    s.className = 'lo-slots';
+    s.textContent = slots;
+    el.appendChild(s);
+    return el;
+  }
+
+  /**
+   * 刷新选包横条：list 为全部方案，opt = { active, disabled, infected, hint }。
+   * 内容没变时不重建 DOM（game.js 每帧调用）。
+   */
+  H.setLoadout = function (list, opt) {
+    opt = opt || {};
+    const key = JSON.stringify([list, opt.active, opt.disabled, opt.infected, opt.hint]);
+    if (key === loKey) return;
+    loKey = key;
+    const bar = els.loadoutBar;
+    bar.innerHTML = '';
+    if (opt.infected) {
+      bar.appendChild(loCard('', '感染者无背包', FPS.INFECTED_WEAPON.name, ' disabled'));
+    } else {
+      for (let i = 0; i < FPS.MAX_BAGS; i++) {
+        const b = list[i];
+        if (!b) {
+          bar.appendChild(loCard(String(i + 1), '空', '—', ' empty disabled'));
+          continue;
+        }
+        const slots = FPS.SLOT_KEYS.map((k) => (b[k] && FPS.WEAPONS[b[k]] ? FPS.WEAPONS[b[k]].name : '空')).join(' / ');
+        const cls = (i === opt.active ? ' active' : '') + (opt.disabled ? ' disabled' : '');
+        bar.appendChild(loCard(String(i + 1), b.name, slots, cls));
+      }
+    }
+    els.loadoutHint.textContent = opt.hint || '';
+  };
+
+  /** 选包横条显示 / 隐藏 */
+  H.showLoadout = function (v) {
+    els.loadout.classList.toggle('hidden', !v);
+  };
+
+  /** 开局提示：传空串隐藏 */
+  H.loadoutTip = function (text) {
+    text = text || '';
+    if (text === tipText) return;
+    tipText = text;
+    els.loadoutTip.textContent = text;
+    els.loadoutTip.classList.toggle('hidden', !text);
+  };
+
   /* ---------- 每帧刷新 ---------- */
   H.update = function (dt) {
     const p = game.player;
@@ -258,6 +325,11 @@
       cache.wkey = wkey;
       if (p.infected) {
         els.weaponName.textContent = FPS.INFECTED_WEAPON.name + ' · ' + FPS.INFECTED_WEAPON.cls;
+        els.ammoMag.textContent = '近战';
+        els.ammoReserve.textContent = '';
+        els.ammoMag.classList.remove('empty');
+      } else if (b.def.melee) {
+        els.weaponName.textContent = b.def.name + ' · ' + b.def.cls;
         els.ammoMag.textContent = '近战';
         els.ammoReserve.textContent = '';
         els.ammoMag.classList.remove('empty');

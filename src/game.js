@@ -20,10 +20,67 @@
   let menuAngle = 0.6;
   let menuCam = { rx: 50, rz: 38, h: 22, ty: 1.5 };
   let mapDef = null;
-  let armorySlot = 0;
   const cfg = Object.assign({}, FPS.DEFAULTS);
   const input = { keys: {}, fire: false, firePressed: false, rmb: false, jump: false, dx: 0, dy: 0 };
   const _m = new THREE.Vector3();
+  /** 近战判定锥形半角（±45°）的余弦 */
+  const COS_HALF = Math.cos(45 * DEG);
+  /** 菜单页：主菜单 / 新建游戏 / 仓库（选项面板单独控制） */
+  const MENU_PAGES = ['menu', 'newgame', 'armory'];
+  /** 军械库里当前选中的槽位 / 分类 / 搜索词 / 预览武器 */
+  let armorySlot = 'primary';
+  let armoryFilter = 'all';
+  let armorySearch = '';
+  let armorySelected = null;
+  /** 局内选包：面板是否打开、本次出生是否已开火 */
+  let loadoutOpen = false;
+  let attacked = false;
+
+  /* ---------- 通用小工具 ---------- */
+  const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  /** HTML 转义：方案名等玩家输入会写进 innerHTML */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
+  }
+  // 菜单结构由 index.html 提供；元素缺失时静默跳过，避免整个对局脚本因缺项而崩溃
+  const setText = (id, text) => {
+    const el = $(id);
+    if (el) el.textContent = text;
+  };
+  const toggleHidden = (id, hidden) => {
+    const el = $(id);
+    if (el) el.classList.toggle('hidden', !!hidden);
+  };
+  const on = (id, evt, fn) => {
+    const el = $(id);
+    if (el) el.addEventListener(evt, fn);
+  };
+
+  /* ---------- 视野 FOV 持久化 ----------
+   * Store.saveSettings 的字段校正表里没有 fov，这里单独用一个键保存，避免丢失。
+   */
+  const FOV_KEY = 'fps.settings.fov.v1';
+  let fovMem = null;
+  /** 读取已保存的 FOV；未保存过返回 0 */
+  function loadFov() {
+    if (fovMem !== null) return fovMem;
+    let v = NaN;
+    try {
+      v = parseFloat(window.localStorage.getItem(FOV_KEY));
+    } catch (e) {
+      v = NaN; // 隐私模式等场景：仅保留内存值
+    }
+    fovMem = Number.isFinite(v) ? U.clamp(Math.round(v), 65, 110) : 0;
+    return fovMem;
+  }
+  function saveFov(v) {
+    fovMem = U.clamp(Math.round(v), 65, 110);
+    try {
+      window.localStorage.setItem(FOV_KEY, String(fovMem));
+    } catch (e) {
+      /* 隐私模式：仅保留内存值 */
+    }
+  }
 
   G.time = 0;
   G.clock = 0;
@@ -319,7 +376,7 @@
     resize();
   }
 
-  /** 从本地设置恢复对局参数、鼠标灵敏度与主音量 */
+  /** 从本地设置恢复对局参数、鼠标灵敏度、主音量与视野 */
   function applySettings() {
     const s = FPS.Store.settings();
     for (const k in cfg) {
@@ -327,22 +384,10 @@
     }
     FPS.PLAYER.sensitivity = s.sensitivity;
     FPS.Audio.setVolume(s.volume);
+    const f = loadFov();
+    if (f > 0) FPS.PLAYER.fov = f;
+    G.fov = FPS.PLAYER.fov;
     MODE = resolveMode();
-  }
-
-  /** 把已加载的设置写回菜单滑块 */
-  function syncSettingsUI() {
-    const s = FPS.Store.settings();
-    const sens = $('sensRange');
-    const vol = $('volRange');
-    if (sens) {
-      sens.value = s.sensitivity;
-      $('sensVal').textContent = s.sensitivity.toFixed(4);
-    }
-    if (vol) {
-      vol.value = s.volume;
-      $('volVal').textContent = Math.round(s.volume * 100) + '%';
-    }
   }
 
   /* ---------- 初始化 ---------- */
@@ -355,7 +400,7 @@
     applySettings();
     const q = new URLSearchParams(location.search).get('q');
     if (q && TIERS[q]) cfg.quality = q;
-    syncSettingsUI();
+    syncOptionsUI();
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, powerPreference: 'high-performance' });
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.95;
@@ -414,9 +459,6 @@
     document.querySelectorAll('[data-diff]').forEach((el) => {
       el.classList.toggle('active', el.dataset.diff === cfg.difficulty);
     });
-    document.querySelectorAll('[data-q]').forEach((el) => {
-      el.classList.toggle('active', el.dataset.q === cfg.quality);
-    });
     document.querySelectorAll('[data-map]').forEach((el) => {
       el.classList.toggle('active', el.dataset.map === cfg.map);
     });
@@ -430,11 +472,12 @@
       el.classList.toggle('active', +el.dataset.respawn === cfg.respawnDelay);
     });
     // 按模式标注选项适用性：文案与判定都来自 modeDetails，避免与实际规则脱节
+    // 不适用的配置整块隐藏（数值保留不清空，切回别的模式后原值还在）；部分生效的保留并给一行备注
     const details = FPS.modeDetails(cfg.mode);
     const applyCfg = (rowId, noteId, meta) => {
       const row = $(rowId);
       if (row) {
-        row.classList.toggle('disabled', meta.level === 'off');
+        row.classList.toggle('hidden', meta.level === 'off');
         row.classList.toggle('partial', meta.level === 'partial');
       }
       const note = $(noteId);
@@ -460,9 +503,48 @@
     const def = FPS.MAPS.find((m) => m.id === cfg.map) || FPS.MAPS[0];
     const desc = $('mapDesc');
     if (desc) desc.textContent = def.desc;
-    // 菜单里改动的对局参数随每次刷新落盘；灵敏度/音量由滑块单独保存
+    setText('ngSummary', summaryText(details));
+    // 菜单里改动的对局参数随每次刷新落盘；灵敏度 / 音量 / FOV 由选项面板单独保存
     FPS.Store.saveSettings(cfg);
     updateCoins();
+  }
+
+  /** 本局摘要：模式 · 地图 · 人数 · 时长 · 复活 · 难度（不适用的项给出模式专属说明） */
+  function summaryText(details) {
+    const mode = FPS.MODES.find((m) => m.id === cfg.mode);
+    const map = FPS.MAPS.find((m) => m.id === cfg.map) || FPS.MAPS[0];
+    const c = details.configs;
+    const time = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
+    const resp = FPS.RESPAWN_OPTIONS.find((t) => t.sec === cfg.respawnDelay);
+    const diff = FPS.DIFFICULTY[cfg.difficulty];
+    return [
+      mode ? mode.label : cfg.mode,
+      map.name,
+      c.people.level === 'off' ? '波次敌人' : cfg.blue + ' v ' + cfg.red,
+      c.time.level === 'off' ? '回合制' : time ? time.label : cfg.timeLimit + ' 秒',
+      c.respawn.level === 'off'
+        ? MODE.bomb
+          ? '回合内不复活'
+          : MODE.waves
+          ? '阵亡即结束'
+          : '阵亡不复活'
+        : '复活 ' + (resp ? resp.label : cfg.respawnDelay + ' 秒'),
+      diff ? diff.label : cfg.difficulty,
+    ].join(' · ');
+  }
+
+  /** 切换菜单页；传 null 时全部隐藏（进入对局） */
+  function showPage(name) {
+    MENU_PAGES.forEach((id) => toggleHidden(id, id !== name));
+  }
+
+  /** 新建游戏：左导航切换右侧内容面板 */
+  function setTab(tab) {
+    document.querySelectorAll('#newgame [data-tab]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.tab === tab);
+    });
+    const panes = { mode: 'tabMode', map: 'tabMap', rules: 'tabRules' };
+    for (const k in panes) toggleHidden(panes[k], k !== tab);
   }
 
   function updateCoins() {
@@ -473,60 +555,176 @@
     if (el2) el2.textContent = c;
   }
 
-  /* ---------- 武器库与背包 ---------- */
+  /* ---------- 军械库：方案列表 / 槽位 / 分类筛选 / 3D 预览 ---------- */
   function openArmory() {
-    armorySlot = 0;
     renderArmory();
-    $('armory').classList.remove('hidden');
-    $('menu').classList.add('hidden');
+    showPage('armory');
+    if (FPS.ArmoryPreview) {
+      FPS.ArmoryPreview.init($('previewCanvas'));
+      FPS.ArmoryPreview.setActive(true);
+      FPS.ArmoryPreview.show(armorySelected || FPS.WEAPON_ORDER[0]);
+    }
   }
 
   function closeArmory() {
-    $('armory').classList.add('hidden');
-    $('menu').classList.remove('hidden');
-    renderMenu();
+    if (FPS.ArmoryPreview) FPS.ArmoryPreview.setActive(false);
+    showPage('menu');
+  }
+
+  /** 槽位补丁：{ 槽位: 武器 id }（槽位名是变量，不能直接写字面量） */
+  function slotPatch(slot, id) {
+    const p = {};
+    p[slot] = id;
+    return p;
+  }
+
+  /** 槽位盒：序号 + 槽位名 + 武器名；副武器可卸下；当前选中的槽位高亮 */
+  function slotBox(key, bag) {
+    const w = bag[key] ? FPS.WEAPONS[bag[key]] : null;
+    return (
+      '<div class="slot' + (key === armorySlot ? ' active' : '') + (w ? '' : ' empty') + '" data-act="slot" data-slot="' + key + '">' +
+      '<span class="sn">' + (FPS.SLOT_KEYS.indexOf(key) + 1) + '</span>' +
+      '<span class="sw">' + FPS.SLOT_LABEL[key] + '：' + (w ? esc(w.name) : '空') + '</span>' +
+      (key === 'secondary' && w ? '<button class="slotx" data-act="unequip" title="卸下">✕</button>' : '') +
+      '</div>'
+    );
+  }
+
+  /** 属性条：把数值压到 0~1 再画成渐变进度条 */
+  function statBar(label, value, max) {
+    const pct = Math.round(U.clamp(value / max, 0.04, 1) * 100);
+    return '<div class="statline"><span>' + label + '</span><div class="statbar"><i style="width:' + pct + '%"></i></div></div>';
+  }
+
+  /** 武器数值摘要（近战与枪械字段不同） */
+  function weaponStats(w) {
+    if (w.melee) return { dmg: w.melee.damage, rpm: Math.round(60 / w.melee.cooldown), mag: 0, reload: 0, spread: 0 };
+    return {
+      dmg: w.damage * (w.pellets || 1),
+      rpm: w.rpm,
+      mag: w.magSize,
+      reload: w.reloadTime,
+      spread: w.spreadBase,
+    };
+  }
+
+  /** 武器卡：点击选中进详情面板；按钮独立触发购买 / 装备 */
+  function weaponCard(id, bag, coins) {
+    const w = FPS.WEAPONS[id];
+    const owned = FPS.Store.owns(id);
+    const equipped = bag[w.slot] === id;
+    const s = weaponStats(w);
+    const btn = owned
+      ? '<button class="mini' + (equipped ? ' on' : '') + '" data-act="equip" data-id="' + id + '">' +
+        (equipped ? '已装备' : '装备到' + FPS.SLOT_LABEL[w.slot]) + '</button>'
+      : '<button class="mini buy" data-act="buy" data-id="' + id + '"' + (coins < w.price ? ' disabled' : '') + '>' +
+        w.price + ' 金币解锁</button>';
+    return (
+      '<div class="wcard' + (owned ? ' owned' : ' locked') + (equipped ? ' equipped' : '') +
+      (id === armorySelected ? ' selected' : '') + '" data-act="select" data-id="' + id + '">' +
+      '<div class="wname">' + esc(w.name) + '<span class="badge">' + esc(w.cls) + '</span>' +
+      '<span class="price' + (owned ? ' owned' : '') + '">' + (owned ? (equipped ? '出战中' : '已拥有') : '¥' + w.price) + '</span></div>' +
+      '<div class="wstats">' + statBar('伤害', s.dmg, 120) + statBar('射速', s.rpm, 1100) +
+      (s.mag ? statBar('弹匣', s.mag, 60) : statBar('范围', w.melee.range, 3)) + '</div>' +
+      '<div class="wbuy">' + btn + '</div></div>'
+    );
+  }
+
+  /** 右侧详情：3D 预览下方的完整数值与操作 */
+  function renderPreviewPanel(bag, coins) {
+    const id = armorySelected;
+    if (!id || !FPS.WEAPONS[id]) {
+      $('previewInfo').innerHTML = '<div class="detail-name">选择一把武器</div><div class="detail-desc">点击左侧卡片查看模型与详细属性。</div>';
+      return;
+    }
+    const w = FPS.WEAPONS[id];
+    const s = weaponStats(w);
+    const owned = FPS.Store.owns(id);
+    const equipped = bag[w.slot] === id;
+    const btn = owned
+      ? '<button class="mini' + (equipped ? ' on' : '') + '" data-act="equip" data-id="' + id + '">' +
+        (equipped ? '已装备' : '装备到' + FPS.SLOT_LABEL[w.slot]) + '</button>'
+      : '<button class="mini buy" data-act="buy" data-id="' + id + '"' + (coins < w.price ? ' disabled' : '') + '>' +
+        w.price + ' 金币解锁</button>';
+    const cell = (k, v) => '<div><span class="k">' + k + '</span><span class="v">' + v + '</span></div>';
+    $('previewInfo').innerHTML =
+      '<div class="detail-name">' + esc(w.name) + '</div>' +
+      '<div class="detail-class">' + esc(w.cls) + ' · ' + esc(FPS.SLOT_LABEL[w.slot]) + '</div>' +
+      '<div class="detail-desc">' + (w.melee
+        ? '近战武器，命中范围 ' + w.melee.range + ' 米，冷却 ' + w.melee.cooldown + ' 秒。'
+        : '射速 ' + w.rpm + ' 发/分，换弹 ' + w.reloadTime + ' 秒，基础散布 ' + w.spreadBase + '°，' +
+          (w.scope ? '支持开镜。' : '机械瞄具。')) + '</div>' +
+      '<div class="detail-stats">' +
+      cell('单发伤害', s.dmg) + cell('射速', s.rpm) + cell('弹匣', s.mag || '—') +
+      cell('换弹', s.reload ? s.reload + 's' : '—') + cell('头部倍率', w.headMul || w.melee.headMul || '—') +
+      cell('价格', w.price ? w.price + ' 金币' : '免费') + '</div>' +
+      '<div class="detail-action">' + btn + '</div>';
+  }
+
+  /** 分类标签与武器网格（搜索只重绘网格，不吞掉输入框焦点） */
+  function renderShopTabs() {
+    const classes = [];
+    FPS.WEAPON_ORDER.forEach((id) => {
+      const cls = FPS.WEAPONS[id].cls;
+      if (classes.indexOf(cls) < 0) classes.push(cls);
+    });
+    $('shopTabs').innerHTML = ['all'].concat(classes)
+      .map((c) => '<button class="shop-tab' + (c === armoryFilter ? ' active' : '') +
+        '" data-act="filter" data-filter="' + esc(c) + '">' + (c === 'all' ? '全部' : esc(c)) + '</button>')
+      .join('');
+  }
+
+  function renderShopList() {
+    const bag = FPS.Store.bag();
+    const coins = FPS.Store.coins();
+    const q = armorySearch.trim().toLowerCase();
+    const ids = FPS.WEAPON_ORDER.filter((id) => {
+      const w = FPS.WEAPONS[id];
+      if (armoryFilter !== 'all' && w.cls !== armoryFilter) return false;
+      if (!q) return true;
+      return (w.name + ' ' + w.cls + ' ' + id).toLowerCase().indexOf(q) >= 0;
+    });
+    $('armoryList').innerHTML = ids.length
+      ? ids.map((id) => weaponCard(id, bag, coins)).join('')
+      : '<div class="shop-empty">没有匹配的武器</div>';
   }
 
   function renderArmory() {
-    const bag = FPS.Store.bag();
-    const slots = [];
-    for (let i = 0; i < FPS.BAG_SLOTS; i++) {
-      const id = bag[i];
-      const w = id ? FPS.WEAPONS[id] : null;
-      slots.push(
-        '<div class="slot' + (i === armorySlot ? ' active' : '') + (w ? '' : ' empty') + '" data-slot="' + i + '">' +
-          '<span class="sn">' + (i + 1) + '</span>' +
-          '<span class="sw">' + (w ? w.name : '空槽位') + '</span>' +
-          (w ? '<button class="slotx" data-act="unequip" data-slot="' + i + '" title="卸下">✕</button>' : '') +
-          '</div>'
-      );
-    }
-    $('armorySlots').innerHTML = slots.join('');
-
+    const bags = FPS.Store.bags();
+    const active = FPS.Store.active();
+    const bag = bags[active];
     const coins = FPS.Store.coins();
-    const cards = FPS.WEAPON_ORDER.map((id) => {
-      const w = FPS.WEAPONS[id];
-      const owned = FPS.Store.owns(id);
-      const equipped = bag.indexOf(id) >= 0;
-      let btn;
-      if (owned) {
-        btn = '<button class="mini' + (equipped ? ' on' : '') + '" data-act="equip" data-id="' + id + '">' +
-          (equipped ? '已装备' : '装备到槽位 ' + (armorySlot + 1)) + '</button>';
-      } else {
-        btn = '<button class="mini buy" data-act="buy" data-id="' + id + '"' + (coins < w.price ? ' disabled' : '') + '>' +
-          w.price + ' 金币解锁</button>';
-      }
-      return (
-        '<div class="wcard' + (owned ? ' owned' : '') + '">' +
-        '<div class="wname">' + w.name + '<em>' + w.cls + '</em></div>' +
-        '<div class="wstats"><span>伤害 ' + w.damage + (w.pellets ? '×' + w.pellets : '') + '</span>' +
-        '<span>射速 ' + w.rpm + '</span><span>弹匣 ' + w.magSize + '</span></div>' +
-        '<div class="wbuy">' + btn + '</div>' +
-        '</div>'
-      );
-    }).join('');
-    $('armoryList').innerHTML = cards;
-    $('armoryCoins').textContent = coins;
+    if (!armorySelected || !FPS.WEAPONS[armorySelected]) armorySelected = FPS.WEAPON_ORDER[0];
+    $('bagList').innerHTML = bags
+      .map(
+        (b, i) =>
+          '<div class="slot' + (i === active ? ' active' : '') + '" data-act="bag" data-bag="' + i + '">' +
+          '<span class="sn">' + (i + 1) + '</span><span class="sw">' + esc(b.name) + '</span>' +
+          (bags.length > 1 ? '<button class="slotx" data-act="bag-remove" data-bag="' + i + '" title="删除">✕</button>' : '') +
+          '</div>'
+      )
+      .join('');
+    $('btnBagAdd').disabled = bags.length >= FPS.MAX_BAGS;
+    $('bagName').value = bag.name;
+    $('slotPrimary').innerHTML = slotBox('primary', bag);
+    $('slotSecondary').innerHTML = slotBox('secondary', bag);
+    $('slotMelee').innerHTML = slotBox('melee', bag);
+    renderShopTabs();
+    $('shopSearch').value = armorySearch;
+    renderShopList();
+    renderPreviewPanel(bag, coins);
+    updateCoins();
+  }
+
+  /** 提交方案名（失焦或回车）：就地改左侧列表，避免重建 DOM 吞掉正在进行的点击 */
+  function commitBagName() {
+    const el = $('bagName');
+    if (el.value === FPS.Store.bag().name) return;
+    if (!FPS.Store.setBag(FPS.Store.active(), { name: el.value })) FPS.Audio.play('deny', 0.8);
+    const name = FPS.Store.bag().name;
+    const cur = $('bagList').querySelector('.slot.active .sw');
+    if (cur) cur.textContent = name;
+    el.value = name;
   }
 
   function bindUI() {
@@ -551,21 +749,12 @@
         renderMenu();
       })
     );
-    document.querySelectorAll('[data-q]').forEach((el) =>
-      click(el, () => {
-        cfg.quality = el.dataset.q;
-        lowFpsSeconds = 0;
-        autoQualityCooldown = 10; // 手动选择后 10 秒内不自动降档
-        applyQuality();
-        renderMenu();
-      })
-    );
-    // Esc 选项面板：画质 / 灵敏度 / FOV / 返回 / 退出
+    // 选项面板：画质 / 灵敏度 / FOV / 音量 / 返回 / 退出
     document.querySelectorAll('#optQuality [data-optq]').forEach((el) =>
       click(el, () => {
         cfg.quality = el.dataset.optq;
         lowFpsSeconds = 0;
-        autoQualityCooldown = 10;
+        autoQualityCooldown = 10; // 手动选择后 10 秒内不自动降档
         applyQuality();
         FPS.Store.saveSettings({ quality: cfg.quality });
         syncOptionsUI();
@@ -575,6 +764,7 @@
       const v = +e.target.value;
       P.sensitivity = v / 10000;
       $('optSensVal').textContent = v;
+      FPS.Store.saveSettings({ sensitivity: P.sensitivity });
     });
     $('optFov').addEventListener('input', (e) => {
       const v = +e.target.value;
@@ -583,6 +773,13 @@
       G.camera.fov = v;
       G.camera.updateProjectionMatrix();
       $('optFovVal').textContent = v;
+      saveFov(v);
+    });
+    $('optVol').addEventListener('input', (e) => {
+      const v = +e.target.value;
+      FPS.Audio.setVolume(v);
+      $('optVolVal').textContent = Math.round(v * 100) + '%';
+      FPS.Store.saveSettings({ volume: v });
     });
     $('optResume').addEventListener('click', () => {
       FPS.Audio.init();
@@ -591,6 +788,10 @@
     $('optMenu').addEventListener('click', () => {
       FPS.Audio.init();
       closeOptions(true);
+    });
+    $('optBack').addEventListener('click', () => {
+      FPS.Audio.init();
+      closeOptions(false);
     });
     document.querySelectorAll('[data-map]').forEach((el) =>
       click(el, () => {
@@ -634,61 +835,82 @@
     click($('btnStart'), startMatch);
     click($('btnRestart'), startMatch);
     click($('btnMenu'), toMenu);
+    // 主菜单三入口：新建游戏 / 仓库 / 设置
+    click($('btnNewGame'), () => {
+      showPage('newgame');
+      renderMenu();
+    });
+    click($('btnNewGameBack'), () => showPage('menu'));
     click($('btnArmory'), openArmory);
     click($('btnArmoryBack'), closeArmory);
+    click($('btnSettings'), openOptions);
+    // 新建游戏：左导航切换内容面板
+    document.querySelectorAll('#newgame [data-tab]').forEach((el) => click(el, () => setTab(el.dataset.tab)));
 
-    // 灵敏度与主音量：即时生效并持久化
-    const sens = $('sensRange');
-    if (sens) {
-      sens.addEventListener('input', () => {
-        const v = +sens.value;
-        $('sensVal').textContent = v.toFixed(4);
-        FPS.PLAYER.sensitivity = v;
-        FPS.Store.saveSettings({ sensitivity: v });
-      });
-    }
-    const vol = $('volRange');
-    if (vol) {
-      vol.addEventListener('input', () => {
-        const v = +vol.value;
-        $('volVal').textContent = Math.round(v * 100) + '%';
-        FPS.Audio.setVolume(v);
-        FPS.Store.saveSettings({ volume: v });
-      });
-    }
-
-    // 武器库：槽位选择 / 购买 / 装备 / 卸下
+    // 军械库：方案 / 分类 / 搜索结果 / 选中预览 / 购买 / 装备 / 卸下
     $('armory').addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]');
-      if (act) {
-        FPS.Audio.init();
-        const id = act.dataset.id;
-        if (act.dataset.act === 'buy') {
-          if (FPS.Store.buy(id)) {
-            FPS.Audio.play('buy', 0.9);
-            // 仅当目标槽位为空时自动装上，避免覆盖已装备的武器
-            if (!FPS.Store.bag()[armorySlot]) FPS.Store.setSlot(armorySlot, id);
-          } else {
-            FPS.Audio.play('deny', 0.8);
-          }
-        } else if (act.dataset.act === 'equip') {
-          FPS.Store.setSlot(armorySlot, id);
-          FPS.Audio.play('ui', 0.8);
-        } else if (act.dataset.act === 'unequip') {
-          if (FPS.Store.setSlot(+act.dataset.slot, null)) FPS.Audio.play('ui', 0.8);
-          else FPS.Audio.play('deny', 0.8);
-        }
-        renderArmory();
-        updateCoins();
+      if (!act) return;
+      FPS.Audio.init();
+      const kind = act.dataset.act;
+      const id = act.dataset.id;
+      if (kind === 'filter') {
+        armoryFilter = act.dataset.filter;
+        FPS.Audio.play('ui', 0.8);
+        renderShopTabs();
+        renderShopList();
         return;
       }
-      const slot = e.target.closest('[data-slot]');
-      if (slot) {
-        FPS.Audio.init();
+      if (kind === 'select') {
+        if (armorySelected === id) return;
+        armorySelected = id;
         FPS.Audio.play('ui', 0.8);
-        armorySlot = +slot.dataset.slot;
-        renderArmory();
+        renderShopList();
+        renderPreviewPanel(FPS.Store.bag(), FPS.Store.coins());
+        if (FPS.ArmoryPreview) FPS.ArmoryPreview.show(id);
+        return;
       }
+      const active = FPS.Store.active();
+      let ok = true;
+      if (kind === 'buy') {
+        ok = FPS.Store.buy(id);
+        if (ok) {
+          const slot = FPS.WEAPONS[id].slot;
+          if (!FPS.Store.bag()[slot]) ok = FPS.Store.setBag(active, slotPatch(slot, id));
+          armorySlot = slot;
+        }
+      } else if (kind === 'equip') {
+        const slot = FPS.WEAPONS[id].slot;
+        ok = FPS.Store.setBag(active, slotPatch(slot, id));
+        armorySlot = slot;
+      } else if (kind === 'unequip') {
+        ok = FPS.Store.setBag(active, { secondary: null });
+      } else if (kind === 'bag') {
+        ok = FPS.Store.setActive(+act.dataset.bag);
+      } else if (kind === 'bag-remove') {
+        ok = FPS.Store.removeBag(+act.dataset.bag);
+      } else if (kind === 'slot') {
+        armorySlot = act.dataset.slot;
+      }
+      FPS.Audio.play(!ok ? 'deny' : kind === 'buy' ? 'buy' : 'ui', 0.8);
+      if (id && FPS.WEAPONS[id]) armorySelected = id;
+      renderArmory();
+      if (FPS.ArmoryPreview && armorySelected) FPS.ArmoryPreview.show(armorySelected);
+    });
+    $('shopSearch').addEventListener('input', (e) => {
+      armorySearch = e.target.value;
+      renderShopList();
+    });
+    $('btnBagAdd').addEventListener('click', () => {
+      FPS.Audio.init();
+      FPS.Audio.play(FPS.Store.addBag() < 0 ? 'deny' : 'ui', 0.8);
+      renderArmory();
+    });
+    $('bagName').addEventListener('blur', commitBagName);
+    $('bagName').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      commitBagName();
+      e.target.blur();
     });
 
     $('pause').addEventListener('click', () => {
@@ -727,27 +949,40 @@
     if (state !== 'playing') return;
     state = 'paused';
     resetInput();
+    resetLoadout();
     $('pause').classList.remove('hidden');
   }
 
-  /* ---------- Esc 选项面板 ---------- */
+  /* ---------- 选项面板（主菜单与局内 Esc 共用） ---------- */
   let optionsOpen = false;
-  /** 打开选项面板：暂停对局并弹出面板（不再直接退出游戏） */
+  /** 打开选项面板：局内先暂停对局；主菜单里只显示「返回主菜单」 */
   function openOptions() {
-    if (state !== 'playing') return;
-    state = 'paused';
-    resetInput();
+    if (optionsOpen) return;
+    const inGame = state === 'playing';
+    if (!inGame && state !== 'menu') return;
+    if (inGame) {
+      state = 'paused';
+      resetInput();
+      resetLoadout();
+      $('pause').classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    }
     optionsOpen = true;
-    $('pause').classList.add('hidden');
+    toggleHidden('optResume', !inGame);
+    toggleHidden('optMenu', !inGame);
+    toggleHidden('optBack', inGame);
     $('options').classList.remove('hidden');
     syncOptionsUI();
-    if (document.pointerLockElement) document.exitPointerLock();
   }
-  /** 关闭选项面板：backToMenu=true 时退出到主菜单，否则回到战斗 */
+  /** 关闭选项面板：backToMenu=true 时退出到主菜单，否则回到战斗；主菜单里打开的只收起面板 */
   function closeOptions(backToMenu) {
     if (!optionsOpen) return;
     optionsOpen = false;
     $('options').classList.add('hidden');
+    if (state === 'menu') {
+      showPage('menu');
+      return;
+    }
     if (backToMenu) {
       toMenu();
       return;
@@ -763,6 +998,7 @@
     });
     const sens = $('optSens');
     const fov = $('optFov');
+    const vol = $('optVol');
     if (sens) {
       sens.value = Math.round(P.sensitivity * 10000);
       $('optSensVal').textContent = sens.value;
@@ -770,6 +1006,11 @@
     if (fov) {
       fov.value = Math.round(P.fov);
       $('optFovVal').textContent = Math.round(P.fov);
+    }
+    if (vol) {
+      const v = FPS.Store.settings().volume;
+      vol.value = v;
+      $('optVolVal').textContent = Math.round(v * 100) + '%';
     }
   }
 
@@ -779,16 +1020,92 @@
     last = performance.now();
   }
 
+  /* ---------- 局内选包（B 键） ---------- */
+  /** 本次出生是否还能换包：活着、是人类、还没开过火；感染三模式只在准备期内 */
+  function loadoutLocked() {
+    const p = G.player;
+    if (!p || !p.alive || p.infected || attacked) return true;
+    return MODE.infection && G.infectionStarted;
+  }
+
+  /** 刷新选包提示与横条（每帧调用；HUD 只在内容变化时重建 DOM） */
+  function syncLoadout() {
+    const p = G.player;
+    if (!p) return;
+    const locked = loadoutLocked();
+    FPS.HUD.loadoutTip(locked ? '' : '按 B 选择背包（开枪后锁定）');
+    if (!loadoutOpen) return;
+    const bags = FPS.Store.bags();
+    let hint;
+    if (p.infected) hint = '感染者没有背包';
+    else if (!p.alive) hint = '阵亡后无法更换背包';
+    else if (attacked) hint = '本次出生已开火 · 背包已锁定';
+    else if (MODE.infection && G.infectionStarted) hint = '准备期已结束 · 背包已锁定';
+    else if (bags.length > 1) hint = '按数字键 1–' + bags.length + ' 选择方案 · B / Esc / 鼠标左键关闭';
+    else hint = 'B / Esc / 鼠标左键关闭';
+    FPS.HUD.setLoadout(bags, { active: FPS.Store.active(), disabled: locked, infected: !!p.infected, hint: hint });
+  }
+
+  function closeLoadout() {
+    loadoutOpen = false;
+    FPS.HUD.showLoadout(false);
+  }
+
+  function toggleLoadout() {
+    if (loadoutOpen) {
+      closeLoadout();
+      return;
+    }
+    loadoutOpen = true;
+    G.weapons.clearLatch(); // 面板打开期间不开火：丢弃举枪途中锁存的开火意图
+    FPS.HUD.showLoadout(true);
+    syncLoadout();
+    FPS.Audio.play('ui', 0.8);
+  }
+
+  /** 收面板并清提示（暂停 / 结算 / 回菜单 / 开局时调用） */
+  function resetLoadout() {
+    closeLoadout();
+    FPS.HUD.loadoutTip('');
+  }
+
+  /** 数字键选方案：立即换包并刷新 HUD 槽位条；越界或已锁定时拒绝 */
+  function pickLoadout(i) {
+    if (i >= FPS.Store.bags().length || loadoutLocked()) {
+      FPS.Audio.play('deny', 0.8);
+      return;
+    }
+    FPS.Store.setActive(i);
+    G.weapons.applyBag();
+    G.weapons.reset();
+    G.weapons.raise();
+    FPS.HUD.buildBags();
+    FPS.Audio.play('switch', 0.8);
+    syncLoadout();
+  }
+
   function bindInput() {
     window.addEventListener('keydown', (e) => {
-      // Esc：打开 / 关闭选项面板（不再直接退出游戏）
+      // Esc：关闭选包面板 / 开关选项面板（不再直接退出游戏）
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (optionsOpen) closeOptions(false);
+        if (loadoutOpen) closeLoadout();
+        else if (optionsOpen) closeOptions(false);
         else if (state === 'playing') openOptions();
         return;
       }
       if (state !== 'playing') return;
+      // B：开 / 关局内选包面板（不暂停、不释放鼠标锁定）
+      if (e.code === 'KeyB') {
+        if (!e.repeat) toggleLoadout();
+        return;
+      }
+      // 面板打开期间是模态的：数字键 1–5 选方案（不切枪），其余操作不响应，移动与视角照常
+      if (loadoutOpen) {
+        if (!e.repeat && /^Digit[1-5]$/.test(e.code)) pickLoadout(+e.code.slice(5) - 1);
+        input.keys[e.code] = true;
+        return;
+      }
       if (e.code === 'KeyF' && !input.keys.KeyF) {
         if (MODE.infectionPlayer && G.prepLeft > 0 && G.player.alive) {
           G.player.infectionBoost = !G.player.infectionBoost;
@@ -806,15 +1123,13 @@
         case 'Digit1':
         case 'Digit2':
         case 'Digit3':
-        case 'Digit4':
-        case 'Digit5':
-          G.weapons.selectSlot(+e.code.slice(5) - 1);
+          G.weapons.requestSlot(+e.code.slice(5) - 1);
           break;
         case 'KeyR':
           G.weapons.reload();
           break;
         case 'KeyQ':
-          G.weapons.selectBag(G.weapons.last);
+          G.weapons.requestPrev();
           break;
         case 'Space':
           input.jump = true; // 锁存，保证快速点按也不会漏跳
@@ -846,6 +1161,11 @@
         requestLock();
         return;
       }
+      if (loadoutOpen) {
+        // 面板打开时开火键只负责关面板，关闭时不开火
+        if (e.button === 0) closeLoadout();
+        return;
+      }
       if (e.button === 0) {
         input.fire = true;
         input.firePressed = true;
@@ -868,7 +1188,8 @@
     window.addEventListener(
       'wheel',
       (e) => {
-        if (state === 'playing') G.weapons.nextBag(e.deltaY > 0 ? 1 : -1);
+        // 面板打开期间滚轮不切枪
+        if (state === 'playing' && !loadoutOpen) G.weapons.requestCycle(e.deltaY > 0 ? 1 : -1);
       },
       { passive: true }
     );
@@ -1082,6 +1403,8 @@
     c.alive = true;
     c.spawnProtect = R.spawnProtect;
     if (c.isPlayer) {
+      // 本次出生重新解锁背包；感染模式准备期结束后重生也不再解锁
+      if (!(MODE.infection && G.infectionStarted)) attacked = false;
       G.weapons.reset();
       c.weapon = G.weapons.def;
       c.onGround = true;
@@ -1165,7 +1488,8 @@
     E.clear();
     FPS.HUD.reset(cfg);
     FPS.HUD.show(true);
-    $('menu').classList.add('hidden');
+    resetLoadout();
+    showPage(null);
     $('end').classList.add('hidden');
     $('pause').classList.add('hidden');
     resetInput();
@@ -1323,6 +1647,49 @@
       target = c;
     }
     return target ? G.infectCombatant(target, p) : false;
+  };
+
+  /** 玩家真正开火或挥出近战：本次出生的背包就此锁定 */
+  G.playerAttacked = function () {
+    if (attacked) return;
+    attacked = true;
+    syncLoadout();
+  };
+
+  /** 人类形态近战：视角前方 ±45° 锥形内、距离足够且无遮挡的最近一名敌人；命中不分部位 */
+  G.meleeStrike = function (def) {
+    const p = G.player;
+    if (!def || !def.melee || !p || p.infected || !p.alive) return false;
+    const range = def.melee.range;
+    const dir = p.aimDir(_m);
+    const ox = p.pos.x;
+    const oy = p.pos.y + P.eye;
+    const oz = p.pos.z;
+    let target = null;
+    let best = Infinity;
+    let bx = 0;
+    let by = 0;
+    let bz = 0;
+    for (let i = 0; i < G.combatants.length; i++) {
+      const c = G.combatants[i];
+      if (!c.alive || !G.hostile(c, p)) continue;
+      const dx = c.pos.x - ox;
+      const dy = c.pos.y + 1.1 - oy;
+      const dz = c.pos.z - oz;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > range || d >= best) continue;
+      if (d > 1e-4 && (dx * dir.x + dy * dir.y + dz * dir.z) / d < COS_HALF) continue;
+      if (!FPS.Physics.los(ox, oy, oz, c.pos.x, c.pos.y + 1.1, c.pos.z, G.map.colliders)) continue;
+      best = d;
+      target = c;
+      bx = dx;
+      by = dy;
+      bz = dz;
+    }
+    if (!target) return false;
+    const len = best > 1e-4 ? best : 1;
+    G.damage(target, p, def.melee.damage, 'body', ox + bx, oy + by, oz + bz, bx / len, by / len, bz / len);
+    return true;
   };
 
   /** 准备期结束：随机挑选首名感染者；玩家按 F 时以 50% 概率直接被选中 */
@@ -1935,9 +2302,10 @@
     clearBots();
     E.clear();
     FPS.HUD.show(false);
+    resetLoadout();
     $('end').classList.add('hidden');
     $('pause').classList.add('hidden');
-    $('menu').classList.remove('hidden');
+    showPage('menu');
     G.camera.fov = P.fov;
     G.camera.updateProjectionMatrix();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1948,6 +2316,7 @@
     if (state !== 'playing') return;
     state = 'ended';
     resetInput();
+    resetLoadout();
     teardownBomb();
     // 金币结算：击杀 + 爆头加成 + 胜负奖励
     const eco = FPS.ECONOMY;
@@ -2099,6 +2468,12 @@
     G.camera.updateMatrixWorld();
     p.weapon = p.infected ? FPS.INFECTED_WEAPON : G.weapons.def;
     if (p.alive) p.spawnProtect = Math.max(0, p.spawnProtect - dt);
+    if (loadoutOpen) {
+      // 面板打开期间武器不响应开火 / 开镜（开火键只负责关面板）
+      input.fire = false;
+      input.firePressed = false;
+      input.rmb = false;
+    }
     G.weapons.update(dt, input);
 
     if (MODE.infection && G.prepLeft > 0) {
@@ -2216,6 +2591,7 @@
     G.map.update(G.clock);
     E.update(dt);
     FPS.Audio.setListener(G.camera.position.x, G.camera.position.y, G.camera.position.z, p.yaw);
+    syncLoadout();
     FPS.HUD.update(dt);
 
     input.dx = 0;

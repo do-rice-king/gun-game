@@ -885,7 +885,7 @@
    * 构建枪械模型（枪口朝 -Z）。lod>0 为第一人称精细模型，lod=0 为第三人称简化模型。
    * 返回 { group, muzzle: Vector3, mag: Group, handZ }
    */
-  G.buildGun = function (id, lod) {
+  const buildGunProcedural = function (id, lod) {
     const M = gunMats();
     const hi = lod > 0;
     const seg = hi ? 14 : 6;
@@ -895,6 +895,24 @@
       o = o || {};
       o.seg = bseg;
       return rbox(w, h, d, mat, x, y, z, o);
+    };
+    /** 近战刀身：侧面轮廓（x 沿刀长、y 为高度）拉伸成带刃口倒角的薄片，刀尖朝 -Z */
+    const blade = (pts, th, mat, x, y, z) => {
+      const sh = new THREE.Shape();
+      pts.forEach((p, i) => (i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1])));
+      const geo = new THREE.ExtrudeGeometry(sh, {
+        depth: th * 0.3,
+        bevelEnabled: true,
+        bevelThickness: th * 0.35,
+        bevelSize: th,
+        bevelOffset: -th,
+        bevelSegments: 1,
+      });
+      geo.translate(0, 0, -th * 0.15);
+      const m = new THREE.Mesh(geo, mat);
+      m.rotation.y = Math.PI / 2;
+      m.position.set(x, y, z);
+      return m;
     };
     let mag;
     let muzzle;
@@ -1113,6 +1131,53 @@
       g.add(mag);
       muzzle = new THREE.Vector3(0, -0.01, -0.3);
       handZ = -0.1;
+    } else if (id === 'knife') {
+      // 战术匕首：聚合物握把 + 护手 + 短直刃，刃长约 0.18 米
+      const w = new THREE.Group();
+      w.position.set(0, -0.065, 0); // 握把轴线穿过右手
+      w.rotation.z = -0.4; // 刀身侧倾，刃口朝左下
+      g.add(w);
+      w.add(rb(0.026, 0.034, 0.16, M.polymer, 0, 0, 0.03));
+      w.add(rb(0.028, 0.036, 0.022, M.steel, 0, 0, 0.121));
+      w.add(rb(0.014, 0.06, 0.012, M.steel, 0, 0, -0.056));
+      w.add(blade([[0, -0.017], [0.115, -0.017], [0.15, -0.012], [0.18, 0.003], [0.135, 0.017], [0, 0.017]], 0.0045, M.steel, 0, 0, -0.062));
+      w.add(rb(0.0052, 0.006, 0.08, M.dark, 0, 0.004, -0.11));
+      mag = new THREE.Group();
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, -0.065, -0.242);
+      handZ = 0;
+    } else if (id === 'machete') {
+      // 砍刀：木质握把 + 宽刃，刃长约 0.45 米
+      const w = new THREE.Group();
+      w.position.set(0, -0.065, 0);
+      w.rotation.z = -0.4;
+      g.add(w);
+      w.add(rb(0.03, 0.042, 0.2, M.wood, 0, 0, 0.03));
+      w.add(rb(0.033, 0.046, 0.014, M.dark, 0, 0, -0.063));
+      w.add(blade([[0, -0.03], [0.24, -0.04], [0.35, -0.045], [0.415, -0.03], [0.45, 0.012], [0.4, 0.025], [0, 0.025]], 0.003, M.steel, 0, 0, -0.07));
+      mag = new THREE.Group();
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, -0.065, -0.52);
+      handZ = 0;
+    } else if (id === 'hammer') {
+      // 破拆锤：长柄 + 锤头（下方锤面、上方尖镐），柄长约 0.5 米
+      const hy = -0.065;
+      g.add(cylZ(0.019, 0.019, 0.22, M.polymer, 0, hy, 0.02, seg));
+      g.add(cylZ(0.015, 0.02, 0.55, M.green, 0, hy, -0.155, seg));
+      g.add(rb(0.046, 0.07, 0.056, M.steel, 0, hy, -0.43));
+      const face = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.05, seg), M.steel);
+      face.position.set(0, hy - 0.06, -0.43);
+      g.add(face);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.012, seg), M.dark);
+      rim.position.set(0, hy - 0.091, -0.43);
+      g.add(rim);
+      const pick = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.09, seg), M.dark);
+      pick.position.set(0, hy + 0.08, -0.43);
+      g.add(pick);
+      mag = new THREE.Group();
+      g.add(mag);
+      muzzle = new THREE.Vector3(0, hy, -0.46);
+      handZ = 0;
     } else {
       const extra = buildExtraGun(id, g, M, rb, cylZ, hi, seg);
       if (extra) {
@@ -1134,6 +1199,16 @@
     }
     return { group: g, muzzle: muzzle, mag: mag, handZ: handZ };
   };
+
+  /** 优先使用真实 GLB 枪模；没有资产时回退到程序化模型 */
+  G.buildGun = function (id, lod) {
+    if (FPS.Guns && FPS.Guns.get(id)) {
+      const built = FPS.Guns.instantiate(id, lod);
+      if (built) return built;
+    }
+    return buildGunProcedural(id, lod);
+  };
+  G.buildGunProcedural = buildGunProcedural;
 
   /** 第一人称双臂（手套 + 袖管），handZ 为左手托护木的位置 */
   G.buildArms = function (handZ) {

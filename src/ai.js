@@ -88,7 +88,8 @@
       this.weapon = FPS.INFECTED_WEAPON;
       this.model.setInfected(true);
     } else {
-      const ids = FPS.WEAPON_ORDER;
+      // AI 只用枪械，不使用近战武器
+      const ids = FPS.WEAPON_ORDER.filter((id) => FPS.WEAPONS[id].slot !== 'melee');
       this.weapon = FPS.WEAPONS[ids[Math.floor(Math.random() * ids.length)]];
       this.model.setWeapon(this.weapon.id);
     }

@@ -193,6 +193,34 @@
       100% { opacity: 0; }
     }
 
+    /* ---------- 局内选包（B 键） ---------- */
+    #loadout {
+      position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%);
+      pointer-events: none;
+    }
+    #loadoutBar { display: flex; align-items: stretch; justify-content: center; gap: 8px; }
+    .lo-card {
+      min-width: 132px; padding: 8px 12px;
+      background: rgba(10, 18, 28, .78); border: 1px solid rgba(255, 255, 255, .16); border-radius: 5px;
+    }
+    .lo-key { display: inline-block; min-width: 16px; margin-right: 6px; font-size: 12px; font-weight: 700; color: #ffd166; }
+    .lo-name { font-size: 15px; font-weight: 700; white-space: nowrap; }
+    .lo-slots { margin-top: 4px; font-size: 12px; opacity: .7; white-space: nowrap; }
+    .lo-card.active { background: rgba(255, 209, 102, .18); border-color: #ffd166; }
+    .lo-card.empty { opacity: .5; }
+    .lo-card.disabled { opacity: .35; }
+    #loadoutHint {
+      margin-top: 8px; text-align: center; font-size: 12px; letter-spacing: 1px; opacity: .8;
+      text-shadow: 0 0 6px rgba(0, 0, 0, .85);
+    }
+    #loadoutTip {
+      position: absolute; left: 50%; top: 62%; transform: translateX(-50%); white-space: nowrap;
+      padding: 8px 18px; font-size: 15px; letter-spacing: 1px; color: #ffd166;
+      background: rgba(10, 18, 28, .72); border: 1px solid rgba(255, 209, 102, .35); border-radius: 4px;
+    }
+    /* 选包面板打开时收起开局提示，避免与方案卡重叠 */
+    #loadout:not(.hidden) ~ #loadoutTip { visibility: hidden; }
+
     /* ---------- 覆盖层 ---------- */
     .overlay {
       position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -320,6 +348,132 @@
     #endTable th { padding: 6px 10px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); }
     #endTable td { padding: 6px 10px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
     #endTable tr.me td { background: rgba(255, 209, 102, .12); font-weight: 700; }
+
+    /* ---------- 主菜单 ---------- */
+    #menu .panel { width: min(520px, 92vw); }
+    #menu .primary { margin-top: 24px; }
+
+    /* ---------- 新建游戏（左导航 + 右内容 + 底部固定条） ---------- */
+    #newgame .panel {
+      width: min(1060px, 96vw); height: min(680px, 94vh); max-height: 94vh;
+      padding: 0; overflow: hidden; display: flex; flex-direction: column;
+    }
+    #newgame h1 { font-size: 28px; letter-spacing: 3px; }
+    .ng-head { flex: none; padding: 22px 30px 10px; }
+    .ng-body { flex: 1; min-height: 0; display: flex; }
+    .ng-nav {
+      flex: none; width: 180px; padding: 10px 14px 18px 18px;
+      display: flex; flex-direction: column; gap: 8px;
+      border-right: 1px solid rgba(255, 255, 255, .1);
+    }
+    .ng-tab {
+      padding: 11px 14px; font: inherit; font-size: 15px; text-align: left; color: #fff; cursor: pointer;
+      background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .16); border-radius: 5px;
+    }
+    .ng-tab:hover { background: rgba(255, 255, 255, .12); }
+    .ng-tab.active { color: #ffd166; font-weight: 700; background: rgba(255, 209, 102, .16); border-color: #ffd166; }
+    .ng-content { flex: 1; min-width: 0; overflow: auto; padding: 6px 30px 22px; }
+    .ng-pane > .section:first-child { margin-top: 12px; }
+    #modeRules { margin-top: 10px; }
+    .ng-foot {
+      flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 30px;
+      background: rgba(6, 12, 20, .5); border-top: 1px solid rgba(255, 255, 255, .1);
+    }
+    #ngSummary { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; opacity: .85; }
+    #newgame .ng-foot .primary { width: auto; margin-top: 0; padding: 12px 36px; font-size: 18px; letter-spacing: 4px; }
+    #newgame .ng-foot .secondary { width: auto; margin-top: 0; padding: 12px 20px; font-size: 14px; letter-spacing: 2px; }
+
+    /* ---------- 军械库（方案 / 分类筛选 / 武器卡 / 3D 预览） ---------- */
+    #armory .panel.wide {
+      width: min(1380px, 97vw); height: min(880px, 96vh); max-height: 96vh;
+      padding: 0; overflow: hidden; display: flex; flex-direction: column;
+    }
+    #armory h1 { font-size: 26px; letter-spacing: 3px; }
+    .armory-head {
+      flex: none; display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 26px 14px; border-bottom: 1px solid rgba(255, 255, 255, .1);
+      background: linear-gradient(180deg, rgba(255, 209, 102, .08), transparent);
+    }
+    .armory-body { flex: 1; min-height: 0; display: flex; }
+    .armory-side {
+      flex: none; width: 244px; overflow: auto; padding: 18px 16px;
+      border-right: 1px solid rgba(255, 255, 255, .09); background: rgba(4, 9, 16, .35);
+    }
+    .armory-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 14px 20px 10px; }
+    #bagList { display: flex; flex-direction: column; gap: 8px; }
+    #bagList .slot { width: 100%; min-width: 0; }
+    #btnBagAdd { margin-top: 10px; }
+    .bag-name-row label { font-size: 13px; opacity: .75; }
+    #bagName {
+      width: 100%; max-width: 100%; padding: 8px 12px; font: inherit; font-size: 15px; color: #fff;
+      background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .22); border-radius: 4px; outline: none;
+      user-select: text; -webkit-user-select: text;
+    }
+    #bagName:focus { border-color: #ffd166; }
+    .armory-slots { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .armory-slots .slot { width: 100%; min-width: 0; }
+    .shop-toolbar { flex: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    .shop-tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+    .shop-tab {
+      padding: 7px 13px; font: inherit; font-size: 13px; color: #cfd8e6; cursor: pointer;
+      background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .14); border-radius: 20px;
+    }
+    .shop-tab:hover { color: #fff; background: rgba(255, 255, 255, .12); }
+    .shop-tab.active { color: #1a1206; font-weight: 700; background: #ffd166; border-color: #ffd166; }
+    .shop-search {
+      width: 168px; padding: 8px 12px; font: inherit; font-size: 13px; color: #fff; outline: none;
+      background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .18); border-radius: 20px;
+    }
+    .shop-search:focus { border-color: #ffd166; }
+    .shop-layout { flex: 1; min-height: 0; display: flex; gap: 16px; }
+    .shop-grid-wrap { flex: 1; min-width: 0; overflow: auto; padding: 2px 6px 12px 2px; }
+    .shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 12px; }
+    .wcard {
+      position: relative; padding: 12px 13px 11px; cursor: pointer; overflow: hidden;
+      background: linear-gradient(150deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .025));
+      border: 1px solid rgba(255, 255, 255, .12); border-radius: 9px;
+      transition: transform .14s ease, border-color .14s ease, background .14s ease;
+    }
+    .wcard::before {
+      content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: #5d738f;
+    }
+    .wcard:hover { transform: translateY(-2px); border-color: rgba(255, 209, 102, .6); }
+    .wcard.selected { border-color: #ffd166; background: linear-gradient(150deg, rgba(255, 209, 102, .17), rgba(255, 209, 102, .04)); }
+    .wcard.owned::before { background: #6fb2ff; }
+    .wcard.equipped::before { background: #ffd166; }
+    .wcard.locked { opacity: .86; }
+    .wcard .wname { font-size: 16px; font-weight: 700; letter-spacing: .5px; }
+    .wcard .badge {
+      display: inline-block; margin-left: 6px; padding: 2px 6px; font-size: 10px; font-weight: 400;
+      color: #bcd3ef; background: rgba(111, 178, 255, .16); border-radius: 10px; vertical-align: 2px;
+    }
+    .wcard .price { float: right; font-size: 12px; color: #ffd166; }
+    .wcard .price.owned { color: #6fb2ff; }
+    .wstats { display: flex; flex-direction: column; gap: 4px; margin-top: 9px; }
+    .statline { display: flex; align-items: center; gap: 6px; font-size: 10px; opacity: .72; }
+    .statline span { width: 28px; flex: none; }
+    .statbar { flex: 1; height: 4px; background: rgba(255, 255, 255, .1); border-radius: 3px; overflow: hidden; }
+    .statbar i { display: block; height: 100%; background: linear-gradient(90deg, #6fb2ff, #ffd166); border-radius: 3px; }
+    .wbuy { margin-top: 10px; }
+    .shop-detail {
+      flex: none; width: 292px; overflow: auto; padding: 12px 14px;
+      background: linear-gradient(160deg, rgba(255, 209, 102, .09), rgba(4, 10, 18, .55));
+      border: 1px solid rgba(255, 255, 255, .12); border-radius: 10px;
+    }
+    #previewCanvas {
+      display: block; width: 100%; height: 190px;
+      background: radial-gradient(circle at 50% 45%, rgba(255, 209, 102, .16), rgba(255, 255, 255, .02) 58%, transparent 72%);
+    }
+    .detail-name { margin-top: 4px; font-size: 20px; font-weight: 800; letter-spacing: 1px; }
+    .detail-class { margin-top: 2px; font-size: 12px; color: #ffd166; opacity: .85; }
+    .detail-desc { margin: 10px 0 12px; font-size: 12px; line-height: 1.6; opacity: .72; }
+    .detail-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .detail-stats > div { padding: 7px 9px; background: rgba(255, 255, 255, .05); border-radius: 5px; }
+    .detail-stats .k { display: block; font-size: 10px; opacity: .6; }
+    .detail-stats .v { display: block; margin-top: 2px; font-size: 14px; font-weight: 700; color: #ffd166; }
+    .detail-action { margin-top: 14px; }
+    .credit-note { margin-top: 12px; font-size: 10px; line-height: 1.5; opacity: .45; }
+    .shop-empty { padding: 30px; text-align: center; opacity: .5; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -355,6 +509,11 @@
       <div><span id="ammoMag">30</span><span id="ammoReserve">/ 90</span></div>
       <div id="bags"></div>
     </div>
+    <div id="loadout" class="hidden">
+      <div id="loadoutBar"></div>
+      <div id="loadoutHint"></div>
+    </div>
+    <div id="loadoutTip" class="hidden"></div>
     <div id="scoreboard" class="hidden">
       <div class="sbTitle">本局战绩 <em id="sbMode"></em></div>
       <div id="sbBody"></div>
@@ -362,7 +521,7 @@
     </div>
   </div>
 
-  <!-- 开始界面 -->
+  <!-- 主菜单 -->
   <div id="menu" class="overlay">
     <div class="panel">
       <div class="row title-row">
@@ -370,142 +529,178 @@
         <div class="wallet">金币<b id="coinVal">0</b></div>
       </div>
 
-      <div class="section">
-        <h3>地图</h3>
-        <div class="row">
-          <button class="chip" data-map="ship">运输船</button>
-          <button class="chip" data-map="desert">沙漠仓库</button>
-          <button class="chip" data-map="night">夜间港区</button>
-          <button class="chip" data-map="ring">环形雷达站</button>
-          <button class="chip" data-map="canyon">峡谷矿道</button>
-          <button class="chip" data-map="plant">装配厂房</button>
-          <button class="chip" data-map="dust2">沙漠二号</button>
-        </div>
-        <div class="hint" id="mapDesc">货轮甲板 · 集装箱纵横</div>
-      </div>
-
-      <div class="section" id="timeRow">
-        <h3>对局时长（时间到按比分判定）</h3>
-        <div class="row">
-          <button class="chip" data-time="180">3 分钟</button>
-          <button class="chip" data-time="300">5 分钟</button>
-          <button class="chip" data-time="600">10 分钟</button>
-          <button class="chip" data-time="900">15 分钟</button>
-        </div>
-        <div class="cfg-note" id="timeNote"></div>
-      </div>
-
-      <div class="section">
-        <h3>对局模式</h3>
-        <div class="row">
-          <button class="chip" data-mode="respawn">团队竞技</button>
-          <button class="chip" data-mode="combat">竞技模式</button>
-          <button class="chip" data-mode="ffa">个人竞技</button>
-          <button class="chip" data-mode="survival">生存模式</button>
-          <button class="chip" data-mode="bomb">爆破模式</button>
-          <button class="chip" data-mode="infection_classic">经典感染</button>
-          <button class="chip" data-mode="infection">感染模式</button>
-          <button class="chip" data-mode="infection_defense">感染防守</button>
-        </div>
-        <div class="hint" id="modeDesc">阵亡后按复活时间重生</div>
-        <div class="rule-grid" id="modeRules" style="margin-top: 10px"></div>
-      </div>
-
-      <div class="section" id="respawnRow">
-        <h3>复活时间</h3>
-        <div class="row">
-          <button class="chip" data-respawn="0">立即</button>
-          <button class="chip" data-respawn="3">3 秒</button>
-          <button class="chip" data-respawn="5">5 秒</button>
-          <button class="chip" data-respawn="10">10 秒</button>
-        </div>
-        <div class="cfg-note" id="respawnNote"></div>
-      </div>
-
-      <div class="section" id="peopleRow">
-        <h3>双方人数（总人数上限 10）</h3>
-        <div class="row">
-          <div class="stepper">
-            <span class="who b">我方</span>
-            <button id="blueMinus">−</button><span class="val" id="blueVal">5</span><button id="bluePlus">+</button>
-          </div>
-          <div class="stepper">
-            <span class="who r">敌方</span>
-            <button id="redMinus">−</button><span class="val" id="redVal">5</span><button id="redPlus">+</button>
-          </div>
-          <span class="total">总计 <span id="totalVal">10 / 10</span></span>
-        </div>
-        <div class="row" style="margin-top: 12px">
-          <button class="chip" data-blue="1" data-red="1">1 v 1</button>
-          <button class="chip" data-blue="2" data-red="2">2 v 2</button>
-          <button class="chip" data-blue="2" data-red="3">2 v 3</button>
-          <button class="chip" data-blue="3" data-red="3">3 v 3</button>
-          <button class="chip" data-blue="1" data-red="5">1 v 5</button>
-          <button class="chip" data-blue="5" data-red="1">5 v 1</button>
-          <button class="chip" data-blue="5" data-red="5">5 v 5</button>
-        </div>
-        <div class="cfg-note" id="peopleNote"></div>
-      </div>
-
-      <div class="section">
-        <h3>AI 难度</h3>
-        <div class="row">
-          <button class="chip" data-diff="easy">简单</button>
-          <button class="chip" data-diff="normal">普通</button>
-          <button class="chip" data-diff="hard">困难</button>
-        </div>
-      </div>
-
-      <div class="section">
-        <h3>画质（卡顿时可调低）</h3>
-        <div class="row">
-          <button class="chip" data-q="low">低</button>
-          <button class="chip" data-q="medium">中</button>
-          <button class="chip" data-q="high">高</button>
-          <button class="chip" data-q="ultra">极致</button>
-        </div>
-      </div>
-
-      <div class="section">
-        <h3>操作与声音（自动保存）</h3>
-        <div class="slider-row">
-          <label for="sensRange">鼠标灵敏度</label>
-          <input id="sensRange" type="range" min="0.0005" max="0.01" step="0.0001" value="0.0022" />
-          <b id="sensVal">0.0022</b>
-        </div>
-        <div class="slider-row">
-          <label for="volRange">主音量</label>
-          <input id="volRange" type="range" min="0" max="1" step="0.05" value="0.7" />
-          <b id="volVal">70%</b>
-        </div>
-      </div>
-
-      <button class="secondary" id="btnArmory">武器库 · 背包配置</button>
-      <button class="primary" id="btnStart">开始战斗</button>
+      <button class="primary" id="btnNewGame">新建游戏</button>
+      <button class="secondary" id="btnArmory">仓库</button>
+      <button class="secondary" id="btnSettings">设置</button>
 
       <div class="keys">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 狙击开镜<br />
-        <kbd>1</kbd>–<kbd>5</kbd> 切换背包槽位　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>E</kbd> 安放/拆除 C4　<kbd>Esc</kbd> 暂停
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 开镜<br />
+        <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换主武器 / 副武器 / 近战　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>B</kbd> 选择背包<br />
+        <kbd>R</kbd> 换弹　<kbd>E</kbd> 安放 / 拆除 C4　<kbd>Esc</kbd> 选项
       </div>
     </div>
   </div>
 
-  <!-- 武器库与背包 -->
+  <!-- 新建游戏 -->
+  <div id="newgame" class="overlay hidden">
+    <div class="panel">
+      <div class="ng-head">
+        <h1>新建游戏<small>选择对局模式、地图与规则</small></h1>
+      </div>
+
+      <div class="ng-body">
+        <div class="ng-nav">
+          <button class="ng-tab active" data-tab="mode">对局模式</button>
+          <button class="ng-tab" data-tab="map">地图</button>
+          <button class="ng-tab" data-tab="rules">规则</button>
+        </div>
+
+        <div class="ng-content">
+          <div class="ng-pane" id="tabMode">
+            <div class="section">
+              <h3>对局模式</h3>
+              <div class="row">
+                <button class="chip" data-mode="respawn">团队竞技</button>
+                <button class="chip" data-mode="combat">竞技模式</button>
+                <button class="chip" data-mode="ffa">个人竞技</button>
+                <button class="chip" data-mode="survival">生存模式</button>
+                <button class="chip" data-mode="bomb">爆破模式</button>
+                <button class="chip" data-mode="infection_classic">经典感染</button>
+                <button class="chip" data-mode="infection">感染模式</button>
+                <button class="chip" data-mode="infection_defense">感染防守</button>
+              </div>
+              <div class="hint" id="modeDesc">阵亡后按复活时间重生</div>
+              <div class="rule-grid" id="modeRules"></div>
+            </div>
+          </div>
+
+          <div class="ng-pane hidden" id="tabMap">
+            <div class="section">
+              <h3>地图</h3>
+              <div class="row">
+                <button class="chip" data-map="ship">运输船</button>
+                <button class="chip" data-map="desert">沙漠仓库</button>
+                <button class="chip" data-map="night">夜间港区</button>
+                <button class="chip" data-map="ring">环形雷达站</button>
+                <button class="chip" data-map="canyon">峡谷矿道</button>
+                <button class="chip" data-map="plant">装配厂房</button>
+                <button class="chip" data-map="dust2">沙漠二号</button>
+              </div>
+              <div class="hint" id="mapDesc">货轮甲板 · 集装箱纵横</div>
+            </div>
+          </div>
+
+          <div class="ng-pane hidden" id="tabRules">
+            <div class="section" id="timeRow">
+              <h3>对局时长（时间到按比分判定）</h3>
+              <div class="row">
+                <button class="chip" data-time="180">3 分钟</button>
+                <button class="chip" data-time="300">5 分钟</button>
+                <button class="chip" data-time="600">10 分钟</button>
+                <button class="chip" data-time="900">15 分钟</button>
+              </div>
+              <div class="cfg-note" id="timeNote"></div>
+            </div>
+
+            <div class="section" id="respawnRow">
+              <h3>复活时间</h3>
+              <div class="row">
+                <button class="chip" data-respawn="0">立即</button>
+                <button class="chip" data-respawn="3">3 秒</button>
+                <button class="chip" data-respawn="5">5 秒</button>
+                <button class="chip" data-respawn="10">10 秒</button>
+              </div>
+              <div class="cfg-note" id="respawnNote"></div>
+            </div>
+
+            <div class="section" id="peopleRow">
+              <h3>双方人数（总人数上限 10）</h3>
+              <div class="row">
+                <div class="stepper">
+                  <span class="who b">我方</span>
+                  <button id="blueMinus">−</button><span class="val" id="blueVal">5</span><button id="bluePlus">+</button>
+                </div>
+                <div class="stepper">
+                  <span class="who r">敌方</span>
+                  <button id="redMinus">−</button><span class="val" id="redVal">5</span><button id="redPlus">+</button>
+                </div>
+                <span class="total">总计 <span id="totalVal">10 / 10</span></span>
+              </div>
+              <div class="row" style="margin-top: 12px">
+                <button class="chip" data-blue="1" data-red="1">1 v 1</button>
+                <button class="chip" data-blue="2" data-red="2">2 v 2</button>
+                <button class="chip" data-blue="2" data-red="3">2 v 3</button>
+                <button class="chip" data-blue="3" data-red="3">3 v 3</button>
+                <button class="chip" data-blue="1" data-red="5">1 v 5</button>
+                <button class="chip" data-blue="5" data-red="1">5 v 1</button>
+                <button class="chip" data-blue="5" data-red="5">5 v 5</button>
+              </div>
+              <div class="cfg-note" id="peopleNote"></div>
+            </div>
+
+            <div class="section">
+              <h3>AI 难度</h3>
+              <div class="row">
+                <button class="chip" data-diff="easy">简单</button>
+                <button class="chip" data-diff="normal">普通</button>
+                <button class="chip" data-diff="hard">困难</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ng-foot">
+        <div id="ngSummary"></div>
+        <button class="secondary" id="btnNewGameBack">返回主菜单</button>
+        <button class="primary" id="btnStart">开始战斗</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 军械库 -->
   <div id="armory" class="overlay hidden">
     <div class="panel wide">
-      <div class="row title-row">
-        <h1>武器库 · 背包<small>用金币解锁武器，并配置出战的 5 个槽位（对应数字键 1–5）</small></h1>
+      <div class="armory-head">
+        <h1>军械库<small>用金币解锁武器，配置你的出战方案</small></h1>
         <div class="wallet">金币<b id="armoryCoins">0</b></div>
       </div>
 
-      <div class="section">
-        <h3>背包槽位（先选槽位，再点右侧武器卡装备）</h3>
-        <div class="slots" id="armorySlots"></div>
-      </div>
+      <div class="armory-body">
+        <aside class="armory-side">
+          <div class="section">
+            <h3>方案</h3>
+            <div id="bagList"></div>
+            <button class="mini" id="btnBagAdd">新建方案（复制当前）</button>
+          </div>
+          <div class="section">
+            <h3>方案名</h3>
+            <input id="bagName" type="text" maxlength="12" placeholder="方案名" />
+          </div>
+          <div class="section">
+            <h3>出战槽位</h3>
+            <div class="armory-slots">
+              <div id="slotPrimary"></div>
+              <div id="slotSecondary"></div>
+              <div id="slotMelee"></div>
+            </div>
+          </div>
+        </aside>
 
-      <div class="section">
-        <h3>武器库</h3>
-        <div class="wgrid" id="armoryList"></div>
+        <div class="armory-main">
+          <div class="shop-toolbar">
+            <div id="shopTabs" class="shop-tabs"></div>
+            <input id="shopSearch" class="shop-search" type="text" placeholder="搜索武器…" />
+          </div>
+          <div class="shop-layout">
+            <div class="shop-grid-wrap"><div id="armoryList" class="shop-grid"></div></div>
+            <div class="shop-detail">
+              <canvas id="previewCanvas"></canvas>
+              <div id="previewInfo"></div>
+              <div class="credit-note">枪械模型来自开源项目 fc-weapons（CC0 / CC BY 4.0），详见 docs/ASSET_CREDITS.md</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <button class="primary" id="btnArmoryBack">返回主菜单</button>
@@ -520,7 +715,7 @@
     </div>
   </div>
 
-  <!-- Esc 选项面板 -->
+  <!-- 选项面板（主菜单与局内 Esc 共用） -->
   <div id="options" class="overlay hidden">
     <div class="panel">
       <h1>选项</h1>
@@ -534,20 +729,26 @@
         </div>
       </div>
       <div class="section">
-        <h3>操作</h3>
+        <h3>操作与声音（自动保存）</h3>
         <div class="slider-row">
-          <label>鼠标灵敏度</label>
-          <input type="range" id="optSens" min="6" max="40" step="1" />
+          <label for="optSens">鼠标灵敏度</label>
+          <input type="range" id="optSens" min="6" max="40" step="1" value="22" />
           <b id="optSensVal">22</b>
         </div>
         <div class="slider-row">
-          <label>视野 FOV</label>
-          <input type="range" id="optFov" min="65" max="110" step="1" />
+          <label for="optFov">视野 FOV</label>
+          <input type="range" id="optFov" min="65" max="110" step="1" value="75" />
           <b id="optFovVal">75</b>
+        </div>
+        <div class="slider-row">
+          <label for="optVol">主音量</label>
+          <input type="range" id="optVol" min="0" max="1" step="0.05" value="0.7" />
+          <b id="optVolVal">70%</b>
         </div>
       </div>
       <button class="secondary" id="optResume">返回战斗</button>
       <button class="secondary" id="optMenu">退出到主菜单</button>
+      <button class="secondary" id="optBack">返回主菜单</button>
       <div class="keys">按 <kbd>Esc</kbd> 随时打开 / 关闭本面板；关闭后点击画面即可恢复鼠标视角</div>
     </div>
   </div>
@@ -569,6 +770,9 @@
   <script src="src/config.js"></script>
   <script src="src/store.js"></script>
   <script src="src/gfx.js"></script>
+  <script src="src/glb.js"></script>
+  <script src="src/gunassets.js"></script>
+  <script src="src/guns.js"></script>
   <script src="src/audio.js"></script>
   <script src="src/map.js"></script>
   <script src="src/maps.js"></script>
@@ -579,6 +783,7 @@
   <script src="src/player.js"></script>
   <script src="src/ai.js"></script>
   <script src="src/hud.js"></script>
+  <script src="src/armory.js"></script>
   <script src="src/game.js"></script>
 </body>
 </html>

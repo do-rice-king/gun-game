@@ -1,4 +1,4 @@
-/* 玩家存档：金币、已解锁武器与背包配置、对局设置（localStorage；不可用时退化为仅内存存档） */
+/* 玩家存档：金币、已解锁武器与出战方案（主武器 + 副武器 + 近战）、对局设置（localStorage；不可用时退化为仅内存存档） */
 (function () {
   'use strict';
   const FPS = window.FPS;
@@ -13,15 +13,42 @@
     return FPS.WEAPON_ORDER.filter((id) => FPS.WEAPONS[id].price === 0);
   }
 
-  function blank() {
-    const bag = new Array(FPS.BAG_SLOTS).fill(null);
-    starters().forEach((id, i) => {
-      if (i < FPS.BAG_SLOTS) bag[i] = id;
-    });
-    return { coins: FPS.ECONOMY.start, owned: starters(), bag: bag, stats: { matches: 0, wins: 0, kills: 0 } };
+  /** 按展示顺序取第一把已拥有、且属于该槽位的武器 */
+  function firstOwned(owned, slot) {
+    for (let i = 0; i < FPS.WEAPON_ORDER.length; i++) {
+      const id = FPS.WEAPON_ORDER[i];
+      if (FPS.WEAPONS[id].slot === slot && owned.indexOf(id) >= 0) return id;
+    }
+    return null;
   }
 
-  /** 校正读到的数据：剔除不存在的武器、未解锁的武器与重复槽位 */
+  function cleanName(name, index) {
+    const t = String(name == null ? '' : name).trim().slice(0, FPS.BAG_NAME_MAX);
+    return t || '方案 ' + (index + 1);
+  }
+
+  function blank() {
+    const owned = starters();
+    return {
+      coins: FPS.ECONOMY.start,
+      owned: owned,
+      bags: [{ name: '方案 1', primary: firstOwned(owned, 'primary'), secondary: null, melee: firstOwned(owned, 'melee') }],
+      active: 0,
+      stats: { matches: 0, wins: 0, kills: 0 },
+    };
+  }
+
+  /** 旧存档（5 个武器槽位）迁移：每把主武器生成一套方案，副武器按顺序配对 */
+  function migrateLegacyBag(rawBag, owned) {
+    if (!Array.isArray(rawBag)) return [];
+    const ok = (id, slot) => !!FPS.WEAPONS[id] && FPS.WEAPONS[id].slot === slot && owned.indexOf(id) >= 0;
+    const primaries = rawBag.filter((id) => ok(id, 'primary'));
+    const pistols = rawBag.filter((id) => ok(id, 'secondary'));
+    const melee = firstOwned(owned, 'melee');
+    return primaries.map((id, i) => ({ name: '方案 ' + (i + 1), primary: id, secondary: pistols[i] || null, melee: melee }));
+  }
+
+  /** 校正读到的数据：剔除不存在的武器、未解锁的武器与槽位不匹配的武器 */
   function sanitize(raw) {
     const d = blank();
     if (!raw || typeof raw !== 'object') return d;
@@ -31,15 +58,27 @@
         if (FPS.WEAPONS[id] && d.owned.indexOf(id) < 0) d.owned.push(id);
       });
     }
-    if (Array.isArray(raw.bag)) {
-      const bag = new Array(FPS.BAG_SLOTS).fill(null);
-      for (let i = 0; i < FPS.BAG_SLOTS && i < raw.bag.length; i++) {
-        const id = raw.bag[i];
-        if (FPS.WEAPONS[id] && d.owned.indexOf(id) >= 0 && bag.indexOf(id) < 0) bag[i] = id;
-      }
-      d.bag = bag;
+    const list = Array.isArray(raw.bags) ? raw.bags : migrateLegacyBag(raw.bag, d.owned);
+    const bags = [];
+    for (let i = 0; i < list.length && bags.length < FPS.MAX_BAGS; i++) {
+      const b = list[i];
+      if (!b || typeof b !== 'object') continue;
+      // 主武器与近战必填：缺失或非法时回落到已拥有的第一把；副武器可空
+      const pick = (slot, allowEmpty) => {
+        const id = b[slot];
+        if (id === null && allowEmpty) return null;
+        if (FPS.WEAPONS[id] && FPS.WEAPONS[id].slot === slot && d.owned.indexOf(id) >= 0) return id;
+        return allowEmpty ? null : firstOwned(d.owned, slot);
+      };
+      bags.push({
+        name: cleanName(b.name, bags.length),
+        primary: pick('primary', false),
+        secondary: pick('secondary', true),
+        melee: pick('melee', false),
+      });
     }
-    if (!d.bag.some(Boolean)) d.bag = blank().bag; // 背包至少保留一把武器
+    d.bags = bags.length ? bags : blank().bags;
+    d.active = Number.isInteger(raw.active) && raw.active >= 0 && raw.active < d.bags.length ? raw.active : 0;
     if (raw.stats && typeof raw.stats === 'object') {
       ['matches', 'wins', 'kills'].forEach((k) => {
         if (Number.isFinite(raw.stats[k]) && raw.stats[k] >= 0) d.stats[k] = Math.floor(raw.stats[k]);
@@ -73,7 +112,11 @@
   S.get = () => load();
   S.coins = () => load().coins;
   S.owns = (id) => load().owned.indexOf(id) >= 0;
-  S.bag = () => load().bag.slice();
+  /** 全部方案（副本） */
+  S.bags = () => load().bags.map((b) => Object.assign({}, b));
+  /** 当前出战方案（副本） */
+  S.bag = () => Object.assign({}, load().bags[load().active]);
+  S.active = () => load().active;
   S.persisted = () => {
     try {
       window.localStorage.setItem(KEY, JSON.stringify(load()));
@@ -102,22 +145,62 @@
   };
 
   /**
-   * 把武器放入背包槽位。id 为 null 表示清空该槽位（背包至少保留一把武器）。
-   * 若该武器已在其他槽位，则与目标槽位交换。
+   * 修改第 i 套方案：patch 可含 name / primary / secondary / melee。
+   * 武器必须已解锁且属于对应槽位；只有副武器可以传 null 清空。
    */
-  S.setSlot = (i, id) => {
+  S.setBag = (i, patch) => {
     const d = load();
-    if (i < 0 || i >= FPS.BAG_SLOTS) return false;
-    if (id === null) {
-      if (d.bag[i] && d.bag.filter(Boolean).length <= 1) return false;
-      d.bag[i] = null;
-    } else {
-      if (d.owned.indexOf(id) < 0) return false;
-      const at = d.bag.indexOf(id);
-      if (at === i) return true;
-      if (at >= 0) d.bag[at] = d.bag[i];
-      d.bag[i] = id;
+    const b = d.bags[i];
+    if (!b || !patch) return false;
+    for (let k = 0; k < FPS.SLOT_KEYS.length; k++) {
+      const slot = FPS.SLOT_KEYS[k];
+      if (!Object.prototype.hasOwnProperty.call(patch, slot)) continue;
+      const id = patch[slot];
+      if (id === null) {
+        if (slot !== 'secondary') return false;
+        b[slot] = null;
+        continue;
+      }
+      const w = FPS.WEAPONS[id];
+      if (!w || w.slot !== slot || d.owned.indexOf(id) < 0) return false;
+      b[slot] = id;
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'name')) b.name = cleanName(patch.name, i);
+    save();
+    return true;
+  };
+
+  /** 新建方案 = 复制当前方案并切换过去；已到上限时返回 -1 */
+  S.addBag = () => {
+    const d = load();
+    if (d.bags.length >= FPS.MAX_BAGS) return -1;
+    const src = d.bags[d.active];
+    d.bags.push({
+      name: cleanName(src.name + ' 副本', d.bags.length),
+      primary: src.primary,
+      secondary: src.secondary,
+      melee: src.melee,
+    });
+    d.active = d.bags.length - 1;
+    save();
+    return d.active;
+  };
+
+  /** 删除方案；至少保留一套，删除后当前方案落到第一套 */
+  S.removeBag = (i) => {
+    const d = load();
+    if (!d.bags[i] || d.bags.length <= 1) return false;
+    d.bags.splice(i, 1);
+    d.active = 0;
+    save();
+    return true;
+  };
+
+  /** 切换当前出战方案 */
+  S.setActive = (i) => {
+    const d = load();
+    if (!d.bags[i]) return false;
+    d.active = i;
     save();
     return true;
   };

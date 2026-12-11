@@ -219,6 +219,16 @@
     impact(d, t) {
       noise(d, t, 0.05, 0.3, 'bandpass', 3000, 1500, 1.5);
     },
+    swing(d, t, p) {
+      // 挥击破风声：带通噪声由高到低扫过
+      noise(d, t, 0.22, 0.45, 'bandpass', 2400 * p, 500 * p, 1.0);
+    },
+    meleeHit(d, t, p) {
+      // 近战命中：低频下坠的闷响 + 一小段噪声
+      tone(d, t, 0.18, 0.9, 'sine', 130 * p, 42);
+      tone(d, t, 0.1, 0.45, 'triangle', 260 * p, 70);
+      noise(d, t, 0.08, 0.55, 'lowpass', 1100, 300, 0.7);
+    },
     step(d, t) {
       noise(d, t, 0.07, 0.16, 'lowpass', 500, 200, 0.6);
       tone(d, t, 0.06, 0.1, 'sine', 90, 60);

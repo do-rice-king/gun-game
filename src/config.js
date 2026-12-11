@@ -450,6 +450,26 @@
       sound: 'psg1', tracerColor: 0xffffff, flashScale: 1.2,
       ai: { near: 12, far: 52, burst: [1, 2], pause: [0.7, 1.2] },
     },
+
+    /* ---------- 近战武器 ----------
+     * 只有 melee 三项：判定距离（米）、命中伤害、挥击冷却（秒）。
+     * 没有弹药 / 换弹 / 开镜 / 后坐 / 穿透，命中不分部位。
+     */
+    knife: {
+      id: 'knife', name: '战术匕首', cls: '近战', price: 0,
+      melee: { range: 1.8, damage: 50, cooldown: 0.5 },
+      speedMul: 1.05,
+    },
+    machete: {
+      id: 'machete', name: '砍刀', cls: '近战', price: 600,
+      melee: { range: 2.0, damage: 75, cooldown: 0.8 },
+      speedMul: 1.02,
+    },
+    hammer: {
+      id: 'hammer', name: '破拆锤', cls: '近战', price: 1200,
+      melee: { range: 1.9, damage: 100, cooldown: 1.2 },
+      speedMul: 0.98,
+    },
   };
 
   /* ---------- 子弹穿透木箱（按枪械分别配置） ----------
@@ -503,6 +523,28 @@
     w.penKeep = p ? p.keep : 0.5;
   }
 
+  /* ---------- 槽位与举枪时长 ----------
+   * 方案 = 主武器 + 副武器 + 近战，各 1 把；武器能进哪个槽位由类别决定。
+   * 举枪时长：近战最快，手枪次之，长枪按类别落在 0.30~0.42 秒。
+   */
+  FPS.SLOT_KEYS = ['primary', 'secondary', 'melee'];
+  FPS.SLOT_LABEL = { primary: '主武器', secondary: '副武器', melee: '近战' };
+  FPS.SLOT_CLASSES = {
+    primary: ['步枪', '冲锋枪', '霰弹枪', '狙击枪', '精确射手步枪', '连狙', '轻机枪'],
+    secondary: ['手枪'],
+    melee: ['近战'],
+  };
+  FPS.DRAW_TIME = {
+    近战: 0.18, 手枪: 0.22,
+    冲锋枪: 0.30, 步枪: 0.34, 霰弹枪: 0.36,
+    精确射手步枪: 0.38, 连狙: 0.40, 狙击枪: 0.42, 轻机枪: 0.42,
+  };
+  for (const wid in FPS.WEAPONS) {
+    const w = FPS.WEAPONS[wid];
+    w.slot = FPS.SLOT_KEYS.find((k) => FPS.SLOT_CLASSES[k].indexOf(w.cls) >= 0) || null;
+    w.drawTime = FPS.DRAW_TIME[w.cls] || 0.3;
+  }
+
   /** 武器库展示顺序 */
   FPS.WEAPON_ORDER = [
     'ak47', 'm4a1', 'scar', 'g3',
@@ -513,10 +555,13 @@
     'mk14', 'sks', 'qbu',
     'm249', 'rpk', 'mg4',
     'svd', 'm110', 'psg1',
+    'knife', 'machete', 'hammer',
   ];
 
-  /** 背包槽位数量（对应数字键 1–5） */
-  FPS.BAG_SLOTS = 5;
+  /** 仓库里最多保存几套方案 */
+  FPS.MAX_BAGS = 5;
+  /** 方案名最大长度 */
+  FPS.BAG_NAME_MAX = 12;
 
   /** 金币：击杀 / 爆头击杀 / 胜负结算 / 生存波次，start 为新存档初始金币 */
   FPS.ECONOMY = { start: 999999, kill: 10, headshot: 5, win: 60, draw: 30, lose: 20, wave: 15 };

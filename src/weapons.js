@@ -1,4 +1,4 @@
-/* 玩家武器系统：固定背包预设与切换、后坐力、准星扩散、开镜、第一人称枪械模型与动画 */
+/* 玩家武器系统：方案槽位与切枪状态机、近战挥击、后坐力、准星扩散、开镜、第一人称枪械模型与动画 */
 (function () {
   'use strict';
   const FPS = window.FPS;
@@ -6,6 +6,14 @@
   const DEG = Math.PI / 180;
   const BASE_POS = new THREE.Vector3(0.2, -0.2, -0.62);
   const G = FPS.Gfx;
+  const LOWER_TIME = 0.16; // 收枪固定时长（秒）
+  const WHEEL_THRESHOLD = 1; // 滚轮累计滚动量达到该值才触发一次切枪
+  const WHEEL_COOLDOWN = 0.08; // 滚轮触发后的冷却（秒）
+  /** 0~1 平滑过渡 */
+  const ease = (t) => {
+    t = U.clamp(t, 0, 1);
+    return t * t * (3 - 2 * t);
+  };
 
   /** 第一人称枪械模型（枪口朝 -Z）+ 双臂，返回 { group, muzzle, mag, magY } */
   function buildViewModel(id) {
@@ -13,8 +21,14 @@
     const g = new THREE.Group();
     g.add(gun.group);
     g.add(G.buildArms(gun.handZ));
+    // 真实 GLB 枪模按米建模、尺寸比原程序化模型大：整体缩放并抬高，
+    // 必须连同手臂一起处理，否则手与枪会脱节。
+    if (gun.source === 'glb') {
+      g.scale.setScalar(0.62);
+      g.position.y += 0.1;
+    }
     g.rotation.y = 0.05; // 枪口略微指向准星
-    return { group: g, muzzle: gun.muzzle, mag: gun.mag, magY: gun.mag.position.y };
+    return { group: g, muzzle: gun.muzzle, mag: gun.mag, magY: gun.mag ? gun.mag.position.y : 0 };
   }
 
   function Weapons(game) {
@@ -23,6 +37,17 @@
     this.models = {};
     this.infectedModel = null;
     this.infected = false;
+    // 切枪状态机：phase = idle | lower | raise；off 0 = 举枪到位，1 = 枪完全离开视野
+    this.cur = 0;
+    this.last = 0;
+    this.target = 0;
+    this.phase = 'idle';
+    this.off = 0;
+    this.latch = null; // 举枪期间锁存的最新意图：'fire' | 'scope' | 'reload'
+    this.wheelAcc = 0;
+    this.wheelCool = 0;
+    this.swingT = -1; // 近战挥击计时（<0 表示未在挥击）
+    this.swingDur = 0.3;
 
     this.vmScene = new THREE.Scene();
     this.vmCamera = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
@@ -58,18 +83,34 @@
     this.reset();
   }
 
-  /** 按当前存档重建背包槽位（槽位号 = 数字键 1–5） */
+  /** 按当前方案的三个槽位重建武器列表（空槽位跳过；槽位号 = 数字键 1–3） */
   Weapons.prototype.applyBag = function () {
-    const ids = FPS.Store.bag();
+    const bag = FPS.Store.bag();
     this.bags = [];
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      if (!id || !FPS.WEAPONS[id]) continue;
-      this.bags.push({ def: FPS.WEAPONS[id], slot: i, ammo: FPS.WEAPONS[id].magSize, reserve: FPS.WEAPONS[id].reserve });
+    FPS.SLOT_KEYS.forEach((key, i) => {
+      const id = bag[key];
+      if (!id || !FPS.WEAPONS[id]) return;
+      const def = FPS.WEAPONS[id];
+      this.bags.push({
+        def: def, slot: i,
+        ammo: def.magSize || 0, reserve: def.reserve || 0,
+        cd: 0, // 本槽位独立的射击 / 挥击冷却
+        wantReload: false, // 换弹被切枪打断后，切回这把武器时自动接着换
+      });
       this._ensureModel(id);
-    }
+    });
     if (this.cur >= this.bags.length) this.cur = 0;
     if (this.last >= this.bags.length) this.last = 0;
+    // 方案已重建：切枪 / 换弹 / 开镜 / 预输入全部归零，并显示当前武器模型
+    this.target = this.cur;
+    this.phase = 'idle';
+    this.off = 0;
+    this.latch = null;
+    this.reloadT = -1;
+    this.scoped = false;
+    this.boltT = -1;
+    this.swingT = -1;
+    this._showModel();
   };
 
   /** 枪模按需创建并缓存，避免为未装备的武器白白生成网格 */
@@ -100,10 +141,13 @@
     this.infected = on;
     this.scoped = false;
     this.scopeT = 0;
-    this.switchT = -1;
-    this.pending = -1;
+    this.phase = 'idle';
+    this.off = 0;
+    this.target = this.cur;
+    this.latch = null;
     this.reloadT = -1;
     this.boltT = -1;
+    this.swingT = -1;
     this.cooldown = 0;
     if (on) {
       for (const k in this.models) this.models[k].group.visible = false;
@@ -121,18 +165,25 @@
     this.infected = false;
     if (this.infectedModel) this.infectedModel.group.visible = false;
     this.bags.forEach((b) => {
-      b.ammo = b.def.magSize;
-      b.reserve = b.def.reserve;
+      b.ammo = b.def.magSize || 0;
+      b.reserve = b.def.reserve || 0;
+      b.cd = 0;
+      b.wantReload = false;
     });
     this.cur = 0;
     this.last = 0;
-    this.pending = -1;
-    this.switchT = -1;
+    this.target = 0;
+    this.phase = 'idle';
+    this.off = 0;
+    this.latch = null;
+    this.wheelAcc = 0;
+    this.wheelCool = 0;
     this.reloadT = -1;
     this.reloadDur = 0;
     this.reloadStage = 0;
     this.cooldown = 0;
     this.scoped = false;
+    this.scopeResume = false;
     this.scopeT = 0;
     this.bloom = 0;
     this.recoilT = { pitch: 0, yaw: 0 };
@@ -140,7 +191,9 @@
     this.shotIndex = 0;
     this.sinceShot = 9;
     this.flashT = 0;
+    this.flash.visible = false;
     this.boltT = -1;
+    this.swingT = -1;
     this.dryClicked = false;
     this.kickZ = 0;
     this.kickVel = 0;
@@ -164,57 +217,137 @@
   Object.defineProperty(Weapons.prototype, 'bag', { get: function () { return this.bags[this.cur]; } });
   Object.defineProperty(Weapons.prototype, 'def', { get: function () { return this.bags[this.cur].def; } });
   Object.defineProperty(Weapons.prototype, 'busy', {
-    get: function () { return this.switchT >= 0 || this.reloadT >= 0; },
+    get: function () { return this.phase !== 'idle' || this.reloadT >= 0; },
   });
 
-  Weapons.prototype.selectBag = function (i) {
+  /**
+   * 设定切枪目标（单值：最新一次覆盖旧的，不排队）。
+   * 空闲 / 举枪途中 → 转回收枪阶段（从当前举枪进度折返，不瞬移）；
+   * 收枪途中改回当前武器 → 直接折返举枪，不换模型。
+   */
+  Weapons.prototype._requestTarget = function (i) {
+    if (this.infected) return;
     if (i < 0 || i >= this.bags.length) return;
-    if (i === this.cur && this.pending < 0) return;
-    if (i === this.pending) return;
-    this.pending = i;
-    if (this.switchT < 0) this.switchT = 0;
-    this.reloadT = -1;
+    if (i === this.target) return; // 目标没变：不做任何动作
+    // 换弹被切枪打断：进度作废、弹匣不变（不补弹），切回这把武器时自动接着换
+    if (this.reloadT >= 0) {
+      this.bag.wantReload = true;
+      this.reloadT = -1;
+    }
+    this.target = i;
+    this.latch = null; // 旧目标锁存的意图作废
     this.scoped = false;
+    this.scopeResume = false;
     this.boltT = -1;
-    FPS.Audio.play('switch', 0.8);
+    this.swingT = -1; // 收枪 / 举枪期间不挥击
+    if (this.phase === 'idle' || this.phase === 'raise') this.phase = 'lower';
+    else if (i === this.cur) this.phase = 'raise';
+    FPS.Audio.play('switch', 0.8); // 只在按下这一刻响一次
   };
 
-  /** 按槽位号（0 起）切换武器，对应数字键 1–5 */
-  Weapons.prototype.selectSlot = function (slot) {
+  /** 数字键 1–3：切到对应槽位（空槽忽略，不做任何动作） */
+  Weapons.prototype.requestSlot = function (slot) {
     for (let i = 0; i < this.bags.length; i++) {
       if (this.bags[i].slot === slot) {
-        this.selectBag(i);
+        this._requestTarget(i);
         return;
       }
     }
   };
 
-  Weapons.prototype.nextBag = function (dir) {
-    if (!this.bags.length) return;
-    const base = this.pending >= 0 ? this.pending : this.cur;
-    this.selectBag((base + dir + this.bags.length) % this.bags.length);
+  /** Q：切到上一把 */
+  Weapons.prototype.requestPrev = function () {
+    this._requestTarget(this.last);
+  };
+
+  /** 滚轮：在非空槽之间循环；内部累计滚动量，触发后有冷却 */
+  Weapons.prototype.requestCycle = function (dir) {
+    if (this.wheelCool > 0) return; // 冷却中的滚动直接丢弃，避免滚轮风暴
+    this.wheelAcc += dir < 0 ? -1 : 1;
+    if (Math.abs(this.wheelAcc) < WHEEL_THRESHOLD) return;
+    const step = U.sign(this.wheelAcc);
+    this.wheelAcc = 0;
+    this.wheelCool = WHEEL_COOLDOWN;
+    const n = this.bags.length;
+    if (n < 2) return;
+    this._requestTarget((this.target + step + n) % n);
+  };
+
+  /** 播放一次举枪动画（从收枪位置抬起，时长取当前武器 def.drawTime），期间不能开火 */
+  Weapons.prototype.raise = function () {
+    if (this.infected) return;
+    this.phase = 'raise';
+    this.off = 1;
+    this.target = this.cur;
+    this.latch = null;
+  };
+
+  /** 切枪状态机推进：收枪（off 0→1）→ 换模型 → 举枪（off 1→0）→ 就绪 */
+  Weapons.prototype._updateSwitch = function (dt) {
+    if (this.phase === 'lower') {
+      this.off = Math.min(1, this.off + dt / LOWER_TIME);
+      if (this.off >= 1) {
+        // 枪完全离开视野的那一刻换模型，并按新武器重新累计散布与后坐
+        this.last = this.cur;
+        this.cur = this.target;
+        this.bloom = 0;
+        this.shotIndex = 0;
+        this.sinceShot = 9;
+        this.recoilT.pitch = 0;
+        this.recoilT.yaw = 0;
+        this.recoilC.pitch = 0;
+        this.recoilC.yaw = 0;
+        this._showModel();
+        this.phase = 'raise';
+      }
+    } else if (this.phase === 'raise') {
+      // 举枪时长取正在抬起的这把武器的 drawTime（此时 cur 已是新武器）
+      this.off = Math.max(0, this.off - dt / (this.def.drawTime || 0.3));
+      if (this.off <= 0) {
+        this.phase = 'idle';
+        this.target = this.cur;
+      }
+    }
+  };
+
+  /** 丢弃举枪期间锁存的预输入（选包面板打开时用：面板打开期间不得开火） */
+  Weapons.prototype.clearLatch = function () {
+    this.latch = null;
   };
 
   Weapons.prototype.reload = function () {
     const b = this.bag;
-    if (this.reloadT >= 0 || this.switchT >= 0) return;
+    if (b.def.melee || this.reloadT >= 0) return;
+    if (this.phase !== 'idle') {
+      // 预输入：举枪期间锁存，举枪结束那一帧执行；收枪期间忽略
+      if (this.phase === 'raise') this.latch = 'reload';
+      return;
+    }
     if (b.ammo >= b.def.magSize || b.reserve <= 0) return;
     this.reloadT = 0;
     this.reloadDur = b.def.reloadTime;
     this.reloadStage = 0;
     this.scoped = false;
+    b.wantReload = false;
   };
 
   Weapons.prototype.toggleScope = function () {
-    if (!this.def.scope || this.busy) return;
+    if (!this.def.scope) return;
+    if (this.phase !== 'idle') {
+      // 预输入：举枪期间锁存，举枪结束那一帧执行；收枪期间忽略
+      if (this.phase === 'raise') this.latch = 'scope';
+      return;
+    }
+    if (this.reloadT >= 0) return;
     this.scoped = !this.scoped;
     FPS.Audio.play('scope', 0.9);
   };
 
-  /** 当前扩散角（度） */
+  /** 当前扩散角（度）；近战没有准星扩散 */
   Weapons.prototype.spreadDeg = function () {
     const p = this.game.player;
     const d = this.def;
+    if (d.melee) return 0;
     const move = Math.min(1, Math.hypot(p.vel.x, p.vel.z) / FPS.PLAYER.speed);
     const crouchMul = U.lerp(1, FPS.PLAYER.crouchSpread, p.crouch || 0);
     if (this.scopeT > 0.9 && d.scope) {
@@ -230,9 +363,10 @@
     const d = b.def;
     if (b.ammo <= 0) return;
     b.ammo--;
-    this.cooldown = 60 / d.rpm;
+    b.cd = 60 / d.rpm;
     p.spawnProtect = 0;
     p.lastShotTime = g.time;
+    g.playerAttacked(); // 真正开出一枪的瞬间：锁定局内背包
 
     // 弹道方向：在当前视角（含后坐偏移）基础上叠加扩散；霰弹枪一次发射多枚弹丸
     const cam = g.camera;
@@ -280,11 +414,24 @@
   const _v = new THREE.Vector3();
   const _v2 = new THREE.Vector3();
 
+  /** 近战挥出一击：冷却按槽位独立累计，判定交给 game.js，命中 / 未命中播放不同音效 */
+  Weapons.prototype._swing = function () {
+    const g = this.game;
+    const b = this.bag;
+    const d = b.def;
+    b.cd = d.melee.cooldown;
+    this.swingT = 0;
+    this.swingDur = U.clamp(d.melee.cooldown * 0.55, 0.24, 0.5);
+    const hit = g.meleeStrike(d);
+    FPS.Audio.play(hit ? 'meleeHit' : 'swing', hit ? 0.9 : 0.8);
+    g.playerAttacked(); // 真正挥出一击的瞬间：锁定局内背包
+  };
+
   Weapons.prototype.update = function (dt, input) {
     const g = this.game;
     const p = g.player;
-    const b = this.bag;
-    const d = b.def;
+
+    if (this.wheelCool > 0) this.wheelCool = Math.max(0, this.wheelCool - dt);
 
     if (this.infected) {
       this.cooldown = Math.max(0, this.cooldown - dt);
@@ -300,23 +447,29 @@
       return;
     }
 
-    this.cooldown = Math.max(0, this.cooldown - dt);
+    // 预输入：举枪期间按下的开火锁存（开镜 / 换弹在各自入口锁存），只保留最新意图
+    if (this.phase === 'raise' && input.firePressed) this.latch = 'fire';
+
+    // 切枪状态机；举枪结束的那一帧执行锁存的最新意图
+    const raising = this.phase === 'raise';
+    this._updateSwitch(dt);
+    const justReady = raising && this.phase === 'idle';
+    let latch = null;
+    if (justReady) {
+      latch = this.latch;
+      this.latch = null;
+      if (latch === 'scope') this.toggleScope();
+      else if (latch === 'reload') this.reload();
+    }
+
+    // 各槽位冷却独立计时（切走期间照常流逝，切回不会残留旧冷却）
+    for (let i = 0; i < this.bags.length; i++) {
+      this.bags[i].cd = Math.max(0, this.bags[i].cd - dt);
+    }
+    const b = this.bag;
+    const d = b.def;
     this.sinceShot += dt;
     if (this.sinceShot > 0.32) this.shotIndex = 0;
-
-    // 切枪
-    if (this.switchT >= 0) {
-      const prev = this.switchT;
-      this.switchT += dt / 0.42;
-      if (prev < 0.5 && this.switchT >= 0.5 && this.pending >= 0) {
-        this.last = this.cur;
-        this.cur = this.pending;
-        this.pending = -1;
-        this.bloom = 0;
-        this._showModel();
-      }
-      if (this.switchT >= 1) this.switchT = -1;
-    }
 
     // 换弹
     if (this.reloadT >= 0) {
@@ -350,10 +503,13 @@
       }
     }
 
-    // 开火
+    // 攻击：切枪 / 换弹期间不可用；近战按住左键挥击，枪械按弹匣 / 空仓击发
     if (!input.fire) this.dryClicked = false;
-    if (p.alive && this.switchT < 0 && this.reloadT < 0 && this.cooldown <= 0) {
-      const want = d.auto ? input.fire : input.firePressed;
+    const ready = p.alive && this.phase === 'idle' && this.reloadT < 0 && b.cd <= 0;
+    if (d.melee) {
+      if (ready && (input.fire || latch === 'fire')) this._swing();
+    } else if (ready) {
+      const want = latch === 'fire' || (d.auto ? input.fire : input.firePressed);
       if (want) {
         if (b.ammo > 0) {
           this.fire();
@@ -365,6 +521,12 @@
       }
     }
 
+    // 换弹被切枪打断过：切回这把武器、举枪到位后自动接着换（玩家明确要开镜时让位）
+    if (justReady && latch !== 'scope' && this.bag.wantReload) {
+      this.bag.wantReload = false;
+      if (this.reloadT < 0) this.reload();
+    }
+
     // 开镜
     const scope = this.def.scope;
     const target = this.scoped && scope && p.alive ? 1 : 0;
@@ -374,13 +536,21 @@
       this.scopeT = 0;
     }
 
-    // 扩散与后坐恢复
-    this.bloom = Math.max(0, this.bloom - d.spreadRecover * dt * (0.25 + this.bloom));
-    const rec = Math.exp(-d.recoilRecover * dt);
-    this.recoilT.pitch *= rec;
-    this.recoilT.yaw *= rec;
-    this.recoilC.pitch = U.damp(this.recoilC.pitch, this.recoilT.pitch, 30, dt);
-    this.recoilC.yaw = U.damp(this.recoilC.yaw, this.recoilT.yaw, 30, dt);
+    // 扩散与后坐恢复（近战武器没有这两项）
+    if (d.melee) {
+      this.bloom = 0;
+      this.recoilT.pitch = 0;
+      this.recoilT.yaw = 0;
+      this.recoilC.pitch = 0;
+      this.recoilC.yaw = 0;
+    } else {
+      this.bloom = Math.max(0, this.bloom - d.spreadRecover * dt * (0.25 + this.bloom));
+      const rec = Math.exp(-d.recoilRecover * dt);
+      this.recoilT.pitch *= rec;
+      this.recoilT.yaw *= rec;
+      this.recoilC.pitch = U.damp(this.recoilC.pitch, this.recoilT.pitch, 30, dt);
+      this.recoilC.yaw = U.damp(this.recoilC.yaw, this.recoilT.yaw, 30, dt);
+    }
 
     // 枪模弹簧
     this.kickVel += (-300 * this.kickZ - 22 * this.kickVel) * dt;
@@ -391,6 +561,11 @@
     if (this.flashT > 0) {
       this.flashT -= dt;
       if (this.flashT <= 0) this.flash.visible = false;
+    }
+
+    if (this.swingT >= 0) {
+      this.swingT += dt;
+      if (this.swingT >= this.swingDur) this.swingT = -1;
     }
 
     this._animate(dt, p);
@@ -409,28 +584,57 @@
     let drop = 0;
     let tilt = 0;
     let roll = 0;
+    let ox = 0;
+    let oy = 0;
+    let oz = 0;
+    let rx = 0;
+    let ry = 0;
+    let rz = 0;
+
+    // 弹匣：换弹时下沉；换弹被打断后随状态自动归位
+    let out = 0;
     if (this.reloadT >= 0) {
       const r = this.reloadT / this.reloadDur;
       const s = Math.sin(Math.PI * r);
       drop = s * 0.13;
       tilt = s * 0.42;
       roll = s * 0.25;
-      const m = this.models[this.def.id];
-      const out = r < 0.15 ? 0 : r < 0.35 ? (r - 0.15) / 0.2 : r < 0.5 ? 1 : r < 0.7 ? 1 - (r - 0.5) / 0.2 : 0;
-      m.mag.position.y = m.magY - out * 0.22;
+      out = r < 0.15 ? 0 : r < 0.35 ? (r - 0.15) / 0.2 : r < 0.5 ? 1 : r < 0.7 ? 1 - (r - 0.5) / 0.2 : 0;
     }
-    if (this.switchT >= 0) {
-      const s = 1 - Math.abs(2 * this.switchT - 1);
-      drop += s * 0.32;
-      tilt -= s * 0.5;
+    const m = this.models[this.def.id];
+    if (m && m.mag) m.mag.position.y = m.magY - out * 0.22;
+
+    // 收枪 / 举枪：off 0 = 举枪到位，1 = 枪完全离开视野（换模型发生在 off = 1）
+    if (this.off > 0) {
+      const s = ease(this.off);
+      drop += s * 0.36;
+      tilt -= s * 0.55;
+    }
+
+    // 近战挥击：蓄力后拉到右上 → 斜向左下劈出 → 回位
+    if (this.swingT >= 0) {
+      const u = this.swingT / this.swingDur;
+      const back = 1 - ease((u - 0.48) / 0.52); // 回位：0→1 逐渐抹平
+      const wind = ease(u / 0.22) * back; // 蓄力
+      const slash = ease((u - 0.22) / 0.26) * back; // 劈出
+      ox += 0.07 * wind - 0.17 * slash;
+      oy += 0.06 * wind - 0.08 * slash;
+      oz += 0.04 * wind - 0.16 * slash;
+      rx += 0.4 * wind - 0.75 * slash;
+      ry += -0.4 * wind + 0.85 * slash;
+      rz += -0.6 * wind + 1.1 * slash;
     }
 
     this.root.position.set(
-      BASE_POS.x + bobX + this.swayX,
-      BASE_POS.y + bobY + this.swayY - drop - (p.crouch || 0) * 0.1,
-      BASE_POS.z + this.kickZ
+      BASE_POS.x + bobX + this.swayX + ox,
+      BASE_POS.y + bobY + this.swayY - drop - (p.crouch || 0) * 0.1 + oy,
+      BASE_POS.z + this.kickZ + oz
     );
-    this.root.rotation.set(this.kickRot + tilt - this.swayY * 1.5, this.swayX * 2, roll - this.swayX * 2);
+    this.root.rotation.set(
+      this.kickRot + tilt + rx - this.swayY * 1.5,
+      this.swayX * 2 + ry,
+      roll + rz - this.swayX * 2
+    );
     this.root.visible = p.alive && this.scopeT < 0.5;
   };
 

@@ -29,7 +29,7 @@
 | 渲染库 | Three.js **r187**（`vendor/three.min.js`，861KB，本地内置，无 CDN） |
 | 构建 | **无**。纯静态 HTML + 14 个按序加载的 `<script>`，无打包/无 npm |
 | 代码量 | 8235 行（`src/*.js` 7754 行 + `index.html` 481 行） |
-| 资源 | **零外部资产**。贴图、模型、音效全部运行时程序化生成 |
+| 资源 | 场景/音效程序化生成；枪械为内嵌 GLB（fc-weapons，CC0/CC BY，见 docs/ASSET_CREDITS.md）|
 | 命名空间 | 全局单例 `window.FPS`，各模块以 IIFE 挂载子对象 |
 | 语言 | 原生 ES2020+ JavaScript（非模块），注释为中文 |
 
@@ -54,7 +54,11 @@ gun game/
 ├── src/
 │   ├── config.js       295 行  全局命名空间、工具函数、全部可调参数（无逻辑）
 │   ├── store.js        131 行  玩家存档：金币/已解锁武器/背包（localStorage）
-│   ├── gfx.js         1164 行  程序化 PBR 贴图、材质、天空、枪械与手臂模型
+│   ├── gfx.js         1164 行  程序化 PBR 贴图、材质、天空、枪械与手臂模型（含 GLB 优先回退）
+│   ├── glb.js         轻量 GLB 解析器（内嵌贴图，无需 GLTFLoader / fetch）
+│   ├── gunassets.js   内嵌 GLB 枪模（约 21 MB，13 个唯一模型）
+│   ├── guns.js        武器 id → fc-weapons 模型映射、模板缓存与实例化
+│   ├── armory.js      军械库详情面板的独立 WebGL 3D 预览
 │   ├── audio.js        274 行  WebAudio 实时合成音效（无音频文件）
 │   ├── map.js          554 行  「运输船」地图 + 地图构建工具
 │   ├── maps.js        1016 行  Builder 工具类 + 其余 5 张地图 + 地图注册表
@@ -144,6 +148,17 @@ DOMContentLoaded
 - 模型：`G.buildGun(id, lod)`（lod 1 = 第一人称高精度，lod 0 = 第三人称简化）、`G.buildArms(handZ)`、`G.buildC4()`、`G.buildSiteMarker(radius)`。
 - 天空与环境：`G.SKY_PRESETS` / `G.SKY_GLSL` / `G.skyUniforms` / `G.buildSky(sunDir, preset)` / `G.buildEnvironment(renderer, sky)`。
 - 其他：`G.setAnisotropy`、`G.normalFromHeight`、`G.hash2`、`G.fbm`、`G.gunMats`。
+- `G.buildGun` 优先返回 `FPS.Guns.instantiate(id, lod)` 的真实 GLB 枪模；无映射时回退 `G.buildGunProcedural`（旧程序化实现保留）。
+
+### 4.3.1 `glb.js` / `gunassets.js` / `guns.js` — 枪械资产
+- `FPS.GLB.parse(ArrayBuffer)` 解析 glTF 2.0 子集（静态网格 + PBR 贴图 + 节点层级），贴图以 data URI 内嵌，无需 `GLTFLoader`、ESM 或 HTTP，因此 `file://` 双击可用。
+- `FPS.GunAssets` 是 13 个唯一 GLB 的 base64；`FPS.Guns.MODEL_MAP` 把 26 把游戏武器映射到这些模型，多把枪共用同一模型以控制体积。
+- `FPS.Guns.instantiate()` 返回与原 `buildGun` 相同的 `{ group, muzzle, mag, handZ }` 契约；`body/magazine/bolt` 节点保留，换弹与枪口火光接口不变。
+- 素材授权见 `docs/ASSET_CREDITS.md`（CC0 + CC BY 4.0，需保留署名）。
+
+### 4.3.2 `armory.js` — 军械库 3D 预览
+- `FPS.ArmoryPreview.init(canvas)` / `show(id)` / `setActive(on)`；独立 WebGLRenderer，展示旋转的选中枪模。
+- 只在军械库页面激活，返回主菜单时停止渲染。
 
 ### 4.4 `audio.js` — 音效
 - 全部 WebAudio 实时合成。`A.init()` 需在用户手势后调用（`AudioContext` 限制）。
@@ -235,6 +250,12 @@ store.js              →  FPS.Store                   依赖 FPS.WEAPON_ORDER /
   ↓
 gfx.js                →  FPS.Gfx                     依赖 THREE
   ↓
+glb.js                →  FPS.GLB                     依赖 THREE
+  ↓
+gunassets.js          →  FPS.GunAssets               依赖 FPS
+  ↓
+guns.js               →  FPS.Guns                    依赖 FPS.GLB / FPS.GunAssets（加载期即解析）
+  ↓
 audio.js              →  FPS.Audio                   依赖 THREE, FPS.U
   ↓
 map.js                →  FPS.Map                     依赖 FPS.Gfx
@@ -254,6 +275,8 @@ player.js             →  FPS.Player                  依赖 FPS.Combatant, FPS
 ai.js                 →  FPS.Bot                     依赖 FPS.Combatant, FPS.CharacterModel, FPS.Physics, FPS.Nav
   ↓
 hud.js                →  FPS.HUD                     依赖 FPS.Store（背包/金币显示）
+  ↓
+armory.js             →  FPS.ArmoryPreview           依赖 THREE / FPS.Gfx（预览建模）
   ↓
 game.js               →  FPS.Game                    依赖以上全部
 ```
