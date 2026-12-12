@@ -833,6 +833,7 @@
     $('optResume').addEventListener('click', () => {
       FPS.Audio.init();
       closeOptions(false);
+      if (state === 'paused') requestResume();
     });
     $('optMenu').addEventListener('click', () => {
       FPS.Audio.init();
@@ -962,9 +963,17 @@
       e.target.blur();
     });
 
-    $('pause').addEventListener('click', () => {
+    $('pauseResume').addEventListener('click', () => {
       FPS.Audio.init();
-      requestLock();
+      requestResume();
+    });
+    $('pauseOptions').addEventListener('click', () => {
+      FPS.Audio.init();
+      openOptions();
+    });
+    $('pauseMenu').addEventListener('click', () => {
+      FPS.Audio.init();
+      toMenu();
     });
     renderMenu();
   }
@@ -981,6 +990,12 @@
     } catch (e) {
       /* 忽略：保持暂停，等待再次点击 */
     }
+  }
+
+  /** 从暂停菜单继续：必须在用户手势中请求指针锁定，浏览器可能拒绝（此时保持暂停） */
+  function requestResume() {
+    if (state !== 'paused' || optionsOpen) return;
+    requestLock();
   }
 
   function resetInput() {
@@ -1000,22 +1015,20 @@
     resetInput();
     resetLoadout();
     $('pause').classList.remove('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
   }
 
   /* ---------- 选项面板（主菜单与局内 Esc 共用） ---------- */
   let optionsOpen = false;
+  let optionsFromGame = false;
   /** 打开选项面板：局内先暂停对局；主菜单里只显示「返回主菜单」 */
   function openOptions() {
     if (optionsOpen) return;
-    const inGame = state === 'playing';
+    const inGame = state === 'playing' || state === 'paused';
     if (!inGame && state !== 'menu') return;
-    if (inGame) {
-      state = 'paused';
-      resetInput();
-      resetLoadout();
-      $('pause').classList.add('hidden');
-      if (document.pointerLockElement) document.exitPointerLock();
-    }
+    if (state === 'playing') pause();
+    optionsFromGame = inGame;
+    $('pause').classList.add('hidden');
     optionsOpen = true;
     toggleHidden('optResume', !inGame);
     toggleHidden('optMenu', !inGame);
@@ -1023,7 +1036,7 @@
     $('options').classList.remove('hidden');
     syncOptionsUI();
   }
-  /** 关闭选项面板：backToMenu=true 时退出到主菜单，否则回到战斗；主菜单里打开的只收起面板 */
+  /** 关闭选项面板：backToMenu=true 时退出到主菜单，否则局内回到暂停菜单；主菜单里打开的只收起面板 */
   function closeOptions(backToMenu) {
     if (!optionsOpen) return;
     optionsOpen = false;
@@ -1036,9 +1049,7 @@
       toMenu();
       return;
     }
-    state = 'playing';
-    last = performance.now();
-    requestLock();
+    if (optionsFromGame) $('pause').classList.remove('hidden');
   }
   /** 把当前设置同步到面板控件 */
   function syncOptionsUI() {
@@ -1135,12 +1146,13 @@
 
   function bindInput() {
     window.addEventListener('keydown', (e) => {
-      // Esc：关闭选包面板 / 开关选项面板（不再直接退出游戏）
+      // Esc：关闭选包 / 收选项面板 / 暂停（浏览器退出指针锁定时也会触发暂停菜单）
       if (e.code === 'Escape') {
         e.preventDefault();
         if (loadoutOpen) closeLoadout();
         else if (optionsOpen) closeOptions(false);
-        else if (state === 'playing') openOptions();
+        else if (state === 'playing') pause();
+        else if (state === 'paused') requestResume();
         return;
       }
       if (state !== 'playing') return;

@@ -135,6 +135,8 @@
 - **P1-79** 无构建且 `releases/v1-20261204-first-deploy` 是 12-04 旧版（仅 904KB，缺 glb/guns/gunassets/store/maps/armory），直接发布会回退到 10 武器/5 模式 — 证据 `index.html:769-787`、`releases/` — 建议最小发布脚本（校验脚本清单与版本、复制、压缩、manifest）；把 `?debug` 冒烟固化为 headless 回归；清理过期 release
 - **P1-80** 军械库预览 RAF 与第二个 WebGL 上下文常驻，离开后空转且无 dispose — 证据 `armory.js:67-89` — 建议 `active=false` 时 cancelAnimationFrame，关闭面板时 `renderer.dispose()/forceContextLoss()`
 - **P1-81** 第一人称枪模只增不减，频繁换方案最多累积 26 套 viewmodel 与手臂材质（有界但无清理） — 证据 `weapons.js:116-135`、`gfx.js:1214-1217` — 建议 `applyBag` 时移除未使用模型并 dispose 独占手臂材质
+- **P1-103** 跳蹲时偶尔瞬移到地图外并掉下去 ✅ 已修复（本次改动）— 根因：水平碰撞推出按移动方向选面，角色嵌进矮围墙后会从外侧推出；收脚又能让碰撞盒下沿越过围墙顶面。修复：`physics.js` 改为推出最近面，`player.js` 增加甲板边界硬约束（P1-103）
+- **P1-104** Esc 没有退出游戏的菜单 ✅ 已修复（本次改动）— 浏览器指针锁定时吞掉 Escape 并直接解锁，旧遮罩只有「点击任意位置继续」；改为暂停菜单（继续 / 选项 / 退出到主菜单），Esc 与指针锁变化统一走 pause()，选项面板返回时回到暂停菜单（P1-104）
 
 ---
 

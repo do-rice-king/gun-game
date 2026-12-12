@@ -11,6 +11,17 @@
    * 返回 { ground, hitX, hitZ, ceil }。
    */
   const TOL = 1e-5;
+  /**
+   * 水平推出重叠：选离当前位置更近的一面，而不是按移动方向。
+   * 跳蹲收脚后脚底可能落在箱体/围墙内部，此时按方向推出会把角色直接甩到
+   * 盒子的另一侧（矮围墙外就是地图外，随后掉出地图）。近距离正常撞墙时
+   * 最近面与移动方向的反方向一致，行为不变。
+   */
+  function pushOutAxis(pos, axis, half, b) {
+    const lo = b.min[axis] - half - EPS;
+    const hi = b.max[axis] + half + EPS;
+    pos[axis] = Math.abs(pos[axis] - lo) <= Math.abs(pos[axis] - hi) ? lo : hi;
+  }
   P.moveActor = function (pos, hx, hy, hz, dx, dy, dz, colliders) {
     const res = { ground: false, hitX: false, hitZ: false, ceil: false };
     let i, b;
@@ -26,7 +37,7 @@
           pos.z + hz > b.min.z &&
           pos.z - hz < b.max.z
         ) {
-          pos.x = dx > 0 ? b.min.x - hx - EPS : b.max.x + hx + EPS;
+          pushOutAxis(pos, 'x', hx, b);
           res.hitX = true;
         }
       }
@@ -43,7 +54,7 @@
           pos.z + hz > b.min.z &&
           pos.z - hz < b.max.z
         ) {
-          pos.z = dz > 0 ? b.min.z - hz - EPS : b.max.z + hz + EPS;
+          pushOutAxis(pos, 'z', hz, b);
           res.hitZ = true;
         }
       }

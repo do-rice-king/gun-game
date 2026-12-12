@@ -122,6 +122,27 @@
     const c = _center.set(this.pos.x, this.pos.y + this.footLift + hy, this.pos.z);
     const res = FPS.Physics.moveActor(c, P.radius, hy, P.radius, this.vel.x * dt, dy, this.vel.z * dt, g.map.colliders);
     this.pos.set(c.x, c.y - hy - this.footLift, c.z);
+    // 甲板边界硬约束：跳蹲收脚可让碰撞盒下沿越过矮围墙顶面，必须兜底防止被推出围墙掉下船
+    const bd = g.map.bounds;
+    if (bd) {
+      const edge = 0.02; // 留出余量，避免浮点数误差让脚底正好卡在围墙顶面
+      const minX = bd.x0 + P.radius + edge;
+      const maxX = bd.x1 - P.radius - edge;
+      const minZ = bd.z0 + P.radius + edge;
+      const maxZ = bd.z1 - P.radius - edge;
+      const px = U.clamp(this.pos.x, minX, maxX);
+      const pz = U.clamp(this.pos.z, minZ, maxZ);
+      if (px !== this.pos.x) {
+        this.pos.x = px;
+        this.vel.x = 0;
+        this.groundY = null;
+      }
+      if (pz !== this.pos.z) {
+        this.pos.z = pz;
+        this.vel.z = 0;
+        this.groundY = null;
+      }
+    }
     if (res.hitX) this.vel.x = 0;
     if (res.hitZ) this.vel.z = 0;
     if (res.ceil && this.vel.y > 0) this.vel.y = 0;

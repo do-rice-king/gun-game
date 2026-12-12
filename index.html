@@ -272,9 +272,9 @@
       border: 1px solid rgba(255, 255, 255, .35); border-radius: 3px;
     }
 
-    #pause { cursor: pointer; }
-    #pause .panel { width: auto; text-align: center; }
+    #pause .panel { width: min(360px, 92vw); text-align: center; }
     #pause p { margin-top: 8px; opacity: .7; }
+    #pause .primary, #pause .secondary { margin-top: 12px; font-size: 16px; letter-spacing: 2px; }
 
     /* Esc 选项面板 */
     #options .panel { width: min(480px, 92vw); }
@@ -717,11 +717,15 @@
     </div>
   </div>
 
-  <!-- 暂停 -->
+  <!-- 暂停：Esc 退出鼠标锁定后显示，提供继续 / 选项 / 退出 -->
   <div id="pause" class="overlay hidden">
     <div class="panel">
       <h1>已暂停</h1>
-      <p>点击任意位置继续战斗</p>
+      <p>游戏已暂停</p>
+      <button class="primary" id="pauseResume">继续战斗</button>
+      <button class="secondary" id="pauseOptions">选项</button>
+      <button class="secondary" id="pauseMenu">退出到主菜单</button>
+      <div class="keys">按 <kbd>Esc</kbd> 继续战斗</div>
     </div>
   </div>
 
