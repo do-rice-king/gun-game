@@ -26,6 +26,9 @@
     this.lastShotTime = -99;
     this.model = null;
     this.crouch = 0;
+    // 连杀计数：streak = 当前连杀数，streakT = 最近一次击杀的时刻（秒）
+    this.streak = 0;
+    this.streakT = -99;
   }
 
   Combatant.prototype.aimDir = function (out) {
@@ -45,14 +48,22 @@
 
   /* ================= 第三人称角色模型 ================= */
   const TEAM_COLOR = [0x2f6fd0, 0xd0412f];
+  const TEAM_DARK = 0x2c3029; // 队伍色只做极低比例染色，主体保持军事低饱和
   const DOWN = new THREE.Vector3(0, -1, 0);
+  const UP = new THREE.Vector3(0, 1, 0);
+
+  /** 把队伍色按 t 混进深色底：t=1 为原色，t 越小越接近军灰 */
+  function teamTint(team, t) {
+    return new THREE.Color(TEAM_DARK).lerp(new THREE.Color(TEAM_COLOR[team]), t).getHex();
+  }
 
   /* 手臂与持枪参数（躯干局部坐标：+Z 为角色正前方，+X 为角色左手侧） */
   const UPPER_LEN = 0.3;
   const FORE_LEN = 0.28;
-  const GUN_Y = 0.36; // 枪械挂点高度
-  const GUN_Z = 0.22; // 枪械挂点前伸
-  const SHOULDER_X = 0.2;
+  const GUN_Y = 0.37; // 枪械挂点高度
+  const GUN_Z = 0.24; // 枪械挂点前伸
+  const SHOULDER_X = 0.185;
+  const HIP_Y = 0.9; // 髋关节高度（站立时脚底为 0）
 
   /** 第三人称枪模缓存：按武器 id 复用几何体，避免 Bot 每次重生都重建整套网格 */
   const sharedGuns = {};
@@ -69,7 +80,7 @@
 
   /** 肩关节位置 */
   function shoulderPos(sx) {
-    return new THREE.Vector3(sx * SHOULDER_X, 0.5, 0.02);
+    return new THREE.Vector3(sx * SHOULDER_X, 0.52, 0.02);
   }
   /** 肘部朝向：向下并向外，避免手臂横向甩出 */
   function elbowPole(sx) {
@@ -118,35 +129,79 @@
   /**
    * 士兵模型：本地 +Z 为正前方，+X 为左手侧（与 root.rotation.y = yaw + PI 的朝向约定一致）。
    * 骨架：root → tilt（倒地）→ 髋/腿 + 躯干 → 肩/臂 + 颈/头
+   * opts.gear === false 时跳过特战装备（对比页 / 低画质档位用）
    */
-  function CharacterModel(team, name, showTag) {
+  function CharacterModel(team, name, showTag, opts) {
     const G = FPS.Gfx;
     const fab = G.fabric();
+    const camo = G.camo();
+    const GEAR = !(opts && opts.gear === false);
     this.mats = [];
     const std = (o) => {
       const m = new THREE.MeshStandardMaterial(o);
       this.mats.push(m);
       return m;
     };
-    const cloth = (color, rough) =>
-      std({ color: color, roughness: rough == null ? 0.95 : rough, metalness: 0.02, normalMap: fab.normal, roughnessMap: fab.orm });
+    const nscale = (v) => new THREE.Vector2(v || 1, v || 1);
+    /**
+     * 织物：法线 + ORM（G=粗糙度、R=AO）。
+     * aoMap 的 UV 通道由 texture.channel 决定，r187 默认 0 → 复用第一套 uv，无需 uv1 属性。
+     */
+    const cloth = (color, name, rough, nScale) =>
+      std({
+        name: name,
+        color: color,
+        roughness: rough,
+        metalness: 0.02,
+        normalMap: fab.normal,
+        normalScale: nscale(nScale),
+        roughnessMap: fab.orm,
+        aoMap: fab.orm,
+        aoMapIntensity: 1,
+      });
+    /** 迷彩织物：颜色由贴图提供，材质 color 留白 */
+    const camoCloth = (name, rough, nScale) =>
+      std({
+        name: name,
+        color: 0xffffff,
+        map: camo.map,
+        roughness: rough,
+        metalness: 0.02,
+        normalMap: fab.normal,
+        normalScale: nscale(nScale),
+        roughnessMap: fab.orm,
+        aoMap: fab.orm,
+        aoMapIntensity: 1,
+      });
+    /** 皮革 / 橡胶：只有法线颗粒，粗糙度直接生效（不乘织物 G 通道，才有真正的高光差） */
+    const leather = (color, name, rough, nScale) =>
+      std({ name: name, color: color, roughness: rough, metalness: 0.02, normalMap: fab.normal, normalScale: nscale(nScale) });
 
-    const suitMat = cloth(0x3e444a);
-    const pantsMat = cloth(0x343940);
-    const vestMat = cloth(TEAM_COLOR[team], 0.72);
-    const strapMat = cloth(0x23262a);
-    const gearMat = std({ color: 0x2b2e33, roughness: 0.62, metalness: 0.14 });
-    const gloveMat = cloth(0x1d1f22, 0.78);
-    const bootMat = cloth(0x17181a, 0.82);
-    const soleMat = std({ color: 0x0f1012, roughness: 0.95, metalness: 0 });
-    const helmetMat = std({ color: TEAM_COLOR[team], roughness: 0.44, metalness: 0.16 });
+    // 作战服与裤子用迷彩；背心/头盔只做极低比例的队伍染色，纯队伍色留在臂章与盔带
+    const suitMat = camoCloth('suit', 0.94, 0.55);
+    const pantsMat = camoCloth('pants', 0.96, 0.5);
+    const vestHex = teamTint(team, 0.07);
+    const helmetHex = teamTint(team, 0.05);
+    const vestMat = cloth(vestHex, 'vest', 0.8, 1.15); // 板载背心：cordura，略平滑
+    const strapMat = cloth(0x23262a, 'strap', 0.9, 1.4); // 织带：法线最粗
+    const gearMat = std({ name: 'gear', color: 0x2b2e33, roughness: 0.55, metalness: 0.06 }); // 硬塑护具
+    const gloveMat = leather(0x1d1f22, 'glove', 0.58, 1.25); // 战术手套：皮革有高光
+    const bootMat = leather(0x17181a, 'boot', 0.52, 1.0); // 靴：磨损皮革，比布亮
+    const soleMat = std({ name: 'sole', color: 0x0f1012, roughness: 0.92, metalness: 0 });
+    const helmetMat = std({ name: 'helmet', color: helmetHex, roughness: 0.5, metalness: 0.04 }); // 喷漆盔壳，非金属
+    const teamMat = std({ name: 'team', color: TEAM_COLOR[team], roughness: 0.62, metalness: 0.04 }); // 臂章 / 盔带
     this.vestMat = vestMat;
     this.helmetMat = helmetMat;
+    this.teamMat = teamMat;
+    this.vestBase = vestHex;
+    this.helmetBase = helmetHex;
     this.baseTeam = team;
-    const visorMat = std({ color: 0x0a1017, roughness: 0.1, metalness: 0.95 });
-    const skinMat = std({ color: 0xbd8d67, roughness: 0.72, metalness: 0 });
-    const metalMat = std({ color: 0x565c63, roughness: 0.4, metalness: 0.85 });
-    const lampMat = std({ color: 0x1d1f22, emissive: 0xffe9b0, emissiveIntensity: 2.0, roughness: 0.4 });
+    this.hipY = HIP_Y;
+    const visorMat = std({ name: 'visor', color: 0x0a1017, roughness: 0.12, metalness: 0.88, envMapIntensity: 1.35 });
+    const skinMat = std({ name: 'skin', color: 0xbd8d67, roughness: 0.62, metalness: 0 });
+    const metalMat = std({ name: 'metal', color: 0x565c63, roughness: 0.36, metalness: 0.9 });
+    const nvgMat = std({ name: 'nvg', color: 0x1a1c1f, roughness: 0.44, metalness: 0.18 }); // 夜视仪外壳
+    const lampMat = std({ name: 'lamp', color: 0x1d1f22, emissive: 0xffe9b0, emissiveIntensity: 2.0, roughness: 0.4 });
 
     /* ---------- 几何小工具 ---------- */
     /** 锥形肢体段：自关节向下延伸 */
@@ -154,6 +209,11 @@
       const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, seg || 10), mat);
       m.position.y = -len / 2;
       return m;
+    }
+    /** 有起伏的肢体段：profile 为 [半径, y] 序列，y 自 0 向下为负 */
+    function shaped(profile, mat, seg) {
+      const pts = profile.map((p) => new THREE.Vector2(p[0], p[1]));
+      return new THREE.Mesh(new THREE.LatheGeometry(pts, seg || 14), mat);
     }
     function ball(r, mat, seg) {
       return new THREE.Mesh(new THREE.SphereGeometry(r, seg || 10, 8), mat);
@@ -171,31 +231,69 @@
       m.receiveShadow = true;
       return m;
     };
+    /** 两点之间的圆柱（天线、麦克风支架、绑带） */
+    const rod = (a, b, r, mat, seg) => {
+      const d = new THREE.Vector3().subVectors(b, a);
+      const len = d.length();
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg || 6), mat);
+      m.position.copy(a).addScaledVector(d, 0.5);
+      m.quaternion.setFromUnitVectors(UP, d.normalize());
+      return m;
+    };
 
     const root = new THREE.Group();
     const tilt = new THREE.Group();
     root.add(tilt);
 
-    /* ---------- 腿 ---------- */
-    const HIP_Y = 0.94;
+    /* ---------- 腿（大腿与小腿都做体积起伏，避免直筒） ---------- */
     function buildLeg(sx) {
       const hip = new THREE.Group();
-      hip.position.set(sx * 0.105, HIP_Y, 0);
-      hip.add(limb(0.098, 0.076, 0.44, pantsMat));
-      const kneeBall = ball(0.072, pantsMat);
+      hip.position.set(sx * 0.102, HIP_Y, 0);
+      // 大腿：上粗下细，前侧略鼓
+      hip.add(
+        shaped(
+          [
+            [0.1, 0.045], [0.116, -0.02], [0.119, -0.1], [0.108, -0.23], [0.092, -0.36], [0.085, -0.44],
+          ],
+          pantsMat
+        )
+      );
+      const kneeBall = ball(0.076, pantsMat);
       kneeBall.position.y = -0.44;
       hip.add(kneeBall);
-      hip.add(box(0.15, 0.13, 0.13, gearMat, 0, -0.43, 0.032, { r: 0.045 }));
-      hip.add(box(0.085, 0.15, 0.07, gearMat, sx * 0.055, -0.2, -0.035, { r: 0.025 }));
+      // 护膝：贴合膝盖前侧并向前突出，上下各一道绑带
+      hip.add(box(0.128, 0.152, 0.07, gearMat, 0, -0.428, 0.056, { r: 0.03 }));
+      hip.add(box(0.106, 0.05, 0.05, gearMat, 0, -0.508, 0.058, { r: 0.018 }));
+      hip.add(box(0.164, 0.02, 0.158, strapMat, 0, -0.352, 0, { r: 0.007 }));
+      hip.add(box(0.152, 0.02, 0.148, strapMat, 0, -0.5, 0, { r: 0.007 }));
+      // 右腿（-X）挂腿套：特战剪影里很吃重的一件
+      if (GEAR && sx < 0) {
+        const hol = new THREE.Group();
+        hol.position.set(-0.09, -0.19, 0.012);
+        hol.rotation.z = 0.1;
+        hol.add(box(0.07, 0.155, 0.09, gearMat, 0, 0, 0, { r: 0.022 }));
+        hol.add(box(0.072, 0.05, 0.058, leather(0x191b1e, 'holster', 0.62, 1.1), 0, -0.088, 0.024, { r: 0.016 }));
+        hol.add(box(0.018, 0.075, 0.018, strapMat, 0.03, 0.072, -0.012, { r: 0.005 }));
+        hip.add(hol);
+      }
       // 小腿与靴
       const shin = new THREE.Group();
       shin.position.y = -0.44;
-      shin.add(limb(0.074, 0.048, 0.4, pantsMat));
+      shin.add(
+        shaped(
+          [
+            [0.072, 0.0], [0.088, -0.045], [0.094, -0.11], [0.079, -0.205], [0.06, -0.29], [0.052, -0.355],
+          ],
+          pantsMat
+        )
+      );
       const boot = new THREE.Group();
-      boot.position.y = -0.4;
-      boot.add(box(0.115, 0.13, 0.135, bootMat, 0, -0.02, 0, { r: 0.04 }));
-      boot.add(box(0.118, 0.075, 0.26, bootMat, 0, -0.0625, 0.045, { r: 0.03 }));
-      boot.add(box(0.125, 0.035, 0.275, soleMat, 0, -0.0825, 0.045, { r: 0.015 }));
+      boot.position.y = -0.355;
+      boot.add(box(0.113, 0.125, 0.132, bootMat, 0, -0.03, 0, { r: 0.038 }));
+      boot.add(box(0.116, 0.072, 0.255, bootMat, 0, -0.0725, 0.045, { r: 0.03 }));
+      boot.add(box(0.123, 0.032, 0.27, soleMat, 0, -0.0925, 0.045, { r: 0.014 }));
+      // 靴筒：把裤脚和小腿的接缝盖住
+      boot.add(box(0.122, 0.07, 0.14, bootMat, 0, 0.038, 0.003, { r: 0.028 }));
       shin.add(boot);
       hip.add(shin);
       tilt.add(hip);
@@ -204,7 +302,7 @@
     this.legL = buildLeg(1);
     this.legR = buildLeg(-1);
 
-    /* ---------- 躯干 ---------- */
+    /* ---------- 躯干（收腰 + 扩胸，并向下包住腿根） ---------- */
     const torso = new THREE.Group();
     torso.position.y = HIP_Y;
     tilt.add(torso);
@@ -212,51 +310,83 @@
 
     const body = lathe(
       [
-        [0.02, 0.0], [0.145, 0.03], [0.163, 0.12], [0.15, 0.2], [0.132, 0.27],
-        [0.148, 0.34], [0.172, 0.42], [0.178, 0.5], [0.166, 0.56], [0.118, 0.62], [0.072, 0.655], [0.02, 0.662],
+        [0.02, -0.085], [0.126, -0.062], [0.152, -0.012], [0.159, 0.06],
+        [0.152, 0.15], [0.144, 0.245], // 腰
+        [0.165, 0.32], [0.192, 0.405], [0.202, 0.475], [0.19, 0.535],
+        [0.15, 0.58], [0.098, 0.612], [0.02, 0.625],
       ],
       suitMat
     );
-    body.scale.set(1, 1, 0.68);
+    body.scale.set(1, 1, 0.74);
     torso.add(body);
 
-    // 战术背心
+    // 战术背心：只覆盖胸腹，收口在腰线以上，让腰部的收势露出来
     const vest = lathe(
       [
-        [0.02, 0.15], [0.152, 0.2], [0.14, 0.28], [0.158, 0.35], [0.182, 0.43], [0.188, 0.51], [0.174, 0.57], [0.1, 0.612], [0.02, 0.618],
+        [0.02, 0.185], [0.148, 0.215], [0.152, 0.285], [0.172, 0.35],
+        [0.198, 0.415], [0.208, 0.475], [0.196, 0.53], [0.152, 0.572], [0.02, 0.583],
       ],
       vestMat
     );
-    vest.scale.set(1, 1, 0.7);
+    vest.scale.set(1, 1, 0.78);
     torso.add(vest);
 
-    // 胸前弹匣袋
-    [-0.085, 0, 0.085].forEach((x) => {
-      torso.add(box(0.082, 0.12, 0.055, strapMat, x, 0.42, 0.128, { r: 0.018 }));
-    });
-    // 侧袋
-    [-1, 1].forEach((s) => {
-      torso.add(box(0.06, 0.11, 0.085, strapMat, s * 0.165, 0.3, -0.01, { r: 0.02 }));
-    });
+    const shadowParts = [];
+    if (GEAR) {
+      // 前腹板：板载背心的硬质主体，向前压出一层厚度，和前胸形成明暗分界
+      const plate = box(0.19, 0.225, 0.034, vestMat, 0, 0.42, 0.148, { r: 0.026 });
+      torso.add(plate);
+      shadowParts.push(plate);
+      // 胸前弹匣袋：尺寸不一致，避免排成键盘
+      const pouchSpec = [[-0.062, 0.398, 0.062, 0.098], [0.004, 0.404, 0.056, 0.108], [0.066, 0.396, 0.06, 0.094]];
+      pouchSpec.forEach((p) => {
+        const m = box(p[2], p[3], 0.05, strapMat, p[0], p[1], 0.181, { r: 0.014 });
+        torso.add(m);
+        shadowParts.push(m);
+      });
+      // 上胸行政包（偏一侧）
+      torso.add(box(0.098, 0.055, 0.04, strapMat, -0.016, 0.518, 0.168, { r: 0.013 }));
+      // 侧围（cummerbund）
+      [-1, 1].forEach((s) => {
+        torso.add(box(0.038, 0.155, 0.19, strapMat, s * 0.166, 0.325, 0, { r: 0.016 }));
+      });
+      // 背部电台 + 鞭状天线：远距离剪影里最容易被读成「特战」的一根线
+      torso.add(box(0.062, 0.10, 0.042, gearMat, 0.086, 0.50, -0.248, { r: 0.014 }));
+      const antA = new THREE.Vector3(0.102, 0.548, -0.254);
+      const antB = new THREE.Vector3(0.138, 0.85, -0.212);
+      torso.add(rod(antA, antB, 0.0055, metalMat));
+      const antTip = ball(0.009, metalMat, 6);
+      antTip.position.copy(antB);
+      torso.add(antTip);
+    } else {
+      [-0.085, 0, 0.085].forEach((x) => {
+        const m = box(0.082, 0.12, 0.055, strapMat, x, 0.42, 0.128, { r: 0.018 });
+        torso.add(m);
+        shadowParts.push(m);
+      });
+      [-1, 1].forEach((s) => {
+        torso.add(box(0.06, 0.11, 0.085, strapMat, s * 0.165, 0.3, -0.01, { r: 0.02 }));
+      });
+    }
     // 腰带与扣具
-    torso.add(box(0.15, 0.07, 0.045, strapMat, 0, 0.175, 0.118, { r: 0.015 }));
-    torso.add(box(0.15, 0.07, 0.045, strapMat, 0, 0.175, -0.112, { r: 0.015 }));
+    torso.add(box(0.152, 0.062, 0.042, strapMat, 0, 0.175, 0.122, { r: 0.014 }));
+    torso.add(box(0.152, 0.062, 0.042, strapMat, 0, 0.175, -0.118, { r: 0.014 }));
     [-1, 1].forEach((s) => {
-      torso.add(box(0.05, 0.07, 0.16, strapMat, s * 0.142, 0.175, 0, { r: 0.015 }));
+      torso.add(box(0.048, 0.062, 0.16, strapMat, s * 0.138, 0.175, 0, { r: 0.014 }));
     });
-    torso.add(box(0.06, 0.05, 0.03, metalMat, 0, 0.175, 0.142, { r: 0.012 }));
+    torso.add(box(0.058, 0.046, 0.028, metalMat, 0, 0.175, 0.144, { r: 0.011 }));
     // 肩带
     [-1, 1].forEach((s) => {
-      const st = box(0.05, 0.26, 0.03, strapMat, s * 0.105, 0.45, 0.115, { r: 0.012 });
-      st.rotation.x = -0.12;
+      const st = box(0.05, 0.24, 0.03, strapMat, s * 0.1, 0.46, 0.126, { r: 0.012 });
+      st.rotation.x = -0.14;
       torso.add(st);
     });
-    // 背部战术包
-    const pack = box(0.26, 0.32, 0.13, strapMat, 0, 0.4, -0.16, { r: 0.03 });
+    // 背部战术包（收小，避免从背后看是一整块黑板）
+    const pack = box(0.215, 0.245, 0.105, strapMat, 0, 0.395, -0.172, { r: 0.028 });
     torso.add(pack);
-    torso.add(box(0.24, 0.06, 0.12, gearMat, 0, 0.565, -0.16, { r: 0.02 }));
+    torso.add(box(0.2, 0.052, 0.098, gearMat, 0, 0.518, -0.172, { r: 0.018 }));
     [-1, 1].forEach((s) => {
-      torso.add(box(0.07, 0.13, 0.09, gearMat, s * 0.145, 0.33, -0.14, { r: 0.02 }));
+      torso.add(box(0.06, 0.11, 0.078, gearMat, s * 0.128, 0.335, -0.156, { r: 0.018 }));
     });
 
     /* ---------- 手臂（两段 IK 持枪姿势） ---------- */
@@ -268,21 +398,33 @@
       swing.add(inner);
       torso.add(swing);
 
-      const shoulderBall = ball(0.078, suitMat);
-      shoulderBall.position.set(sx * 0.19, 0.49, 0.0);
-      torso.add(shoulderBall);
-      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.093, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), vestMat);
-      pad.position.set(sx * 0.198, 0.5, 0.0);
-      pad.scale.set(1, 0.72, 1);
+      // 三角肌：整颗椭球埋进肩窝，避免半球"蘑菇盖"
+      const deltoid = ball(0.092, suitMat, 12);
+      deltoid.position.set(sx * 0.178, 0.5, 0.0);
+      deltoid.scale.set(1.0, 1.02, 1.0);
+      torso.add(deltoid);
+      // 肩甲：护片挂在躯干上（挂到手臂骨骼组会跟着 IK 飞到空中）
+      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.096, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), gearMat);
+      pad.position.set(sx * 0.178, 0.512, 0.0);
+      pad.scale.set(1.02, 0.55, 1.02);
       torso.add(pad);
+      shadowParts.push(pad);
 
-      inner.add(limb(0.062, 0.048, UPPER_LEN, suitMat));
+      // 上臂：二头肌微鼓
+      inner.add(shaped([[0.082, 0.02], [0.088, -0.06], [0.08, -0.15], [0.066, -0.25], [0.06, -0.3]], suitMat, 12));
+      if (GEAR) {
+        // 臂章：用和上臂同一锥度的短筒，保证与袖子严丝合缝（不能另起一个圆柱，否则会浮在手臂外）
+        inner.add(shaped([[0.0868, -0.095], [0.0824, -0.148]], teamMat, 12));
+      }
       const elbow = new THREE.Group();
       inner.add(elbow);
-      elbow.add(ball(0.05, suitMat));
-      elbow.add(limb(0.05, 0.04, FORE_LEN, suitMat));
+      elbow.add(ball(0.056, suitMat, 10));
+      elbow.add(shaped([[0.062, 0.0], [0.066, -0.05], [0.055, -0.14], [0.046, -0.24], [0.042, -0.28]], suitMat, 12));
       const hand = box(0.078, 0.1, 0.105, gloveMat, 0, -FORE_LEN - 0.035, 0.02, { r: 0.03 });
       elbow.add(hand);
+      if (GEAR) {
+        elbow.add(box(0.068, 0.026, 0.05, gearMat, 0, -FORE_LEN - 0.005, 0.05, { r: 0.01 }));
+      }
 
       return { swing: swing, inner: inner, elbow: elbow, shoulder: S, sx: sx };
     }
@@ -291,46 +433,98 @@
 
     /* ---------- 头与头盔 ---------- */
     const head = new THREE.Group();
-    head.position.set(0, 0.74, 0);
+    head.position.set(0, 0.715, 0);
     torso.add(head);
     this.head = head;
 
-    const neck = limb(0.058, 0.05, 0.12, skinMat);
-    neck.position.y = 0.7;
+    const neck = limb(GEAR ? 0.07 : 0.062, GEAR ? 0.064 : 0.056, 0.1, GEAR ? strapMat : skinMat);
+    neck.position.y = 0.665;
     torso.add(neck);
-    const skull = ball(0.105, skinMat, 14);
-    skull.position.set(0, 0.02, 0);
-    skull.scale.set(0.95, 1.06, 1);
+    // 戴装备时头颈由头套/面罩包住，不再露出肤色球
+    const headSkin = GEAR ? strapMat : skinMat;
+    const skull = ball(0.108, headSkin, 16);
+    skull.position.set(0, 0.018, 0);
+    skull.scale.set(0.94, 1.04, 1.0);
     head.add(skull);
-    head.add(box(0.15, 0.075, 0.06, gearMat, 0, -0.035, 0.075, { r: 0.022 })); // 面罩
-    head.add(box(0.19, 0.052, 0.04, visorMat, 0, 0.035, 0.082, { r: 0.018 })); // 护目镜
-    head.add(box(0.045, 0.05, 0.045, gearMat, 0, 0.03, 0.098, { r: 0.015 })); // 鼻梁支架
+    // 下颌：把球头前下方压出一点，避免完全正圆
+    const jaw = ball(0.086, headSkin, 12);
+    jaw.position.set(0, -0.055, 0.024);
+    jaw.scale.set(0.86, 0.72, 0.94);
+    head.add(jaw);
 
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.128, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), helmetMat);
+    if (GEAR) {
+      // 面罩：包住口鼻与下颌，比原来的方块更贴脸
+      head.add(box(0.15, 0.108, 0.076, strapMat, 0, -0.048, 0.048, { r: 0.036 }));
+      // 护目镜 + 镜带
+      head.add(box(0.185, 0.052, 0.042, visorMat, 0, 0.036, 0.083, { r: 0.018 }));
+      head.add(box(0.192, 0.02, 0.03, gearMat, 0, 0.036, 0.057, { r: 0.008 }));
+    } else {
+      head.add(box(0.15, 0.075, 0.06, gearMat, 0, -0.035, 0.075, { r: 0.022 }));
+      head.add(box(0.19, 0.052, 0.04, visorMat, 0, 0.035, 0.082, { r: 0.018 }));
+      head.add(box(0.045, 0.05, 0.045, gearMat, 0, 0.03, 0.098, { r: 0.015 }));
+    }
+
+    // 盔壳：高切（侧面让出耳位）
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.126, 20, 12, 0, Math.PI * 2, 0, GEAR ? Math.PI * 0.5 : Math.PI * 0.54), helmetMat);
     dome.position.set(0, 0.03, 0);
-    dome.scale.set(1, 1.02, 1.04);
+    dome.scale.set(1, 1.02, 1.06);
     dome.castShadow = true;
     head.add(dome);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.126, 0.011, 6, 20), gearMat);
+    if (GEAR) {
+      // 后枕罩：把后半部压低，形成 FAST 盔前高后低的轮廓
+      const back = new THREE.Mesh(new THREE.SphereGeometry(0.127, 16, 10, Math.PI * 0.5, Math.PI, Math.PI * 0.4, Math.PI * 0.3), helmetMat);
+      back.position.set(0, 0.028, -0.006);
+      back.scale.set(1, 1.08, 1.06);
+      head.add(back);
+      // 盔带：队伍色的第二处识别点
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.012, 6, 22), teamMat);
+      band.rotation.x = Math.PI / 2;
+      band.position.set(0, 0.03, 0);
+      head.add(band);
+    }
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.011, 6, 20), gearMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.set(0, 0.032, 0);
-    head.add(rim);
-    // 耳机与头灯支架
+    if (!GEAR) head.add(rim);
+    // 耳机
     [-1, 1].forEach((s) => {
       const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.032, 12), gearMat);
       cup.rotation.z = Math.PI / 2;
-      cup.position.set(s * 0.115, 0.005, -0.005);
+      cup.position.set(s * 0.113, 0.0, -0.006);
       cup.castShadow = true;
       head.add(cup);
     });
-    const rail = box(0.05, 0.05, 0.03, metalMat, 0, 0.075, 0.115, { r: 0.01 });
+    const rail = box(0.05, 0.05, 0.03, metalMat, 0, 0.072, 0.112, { r: 0.01 });
     head.add(rail);
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 10), lampMat);
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.028, 10), lampMat);
     lamp.rotation.x = Math.PI / 2;
-    lamp.position.set(0.085, 0.055, 0.115);
+    lamp.position.set(0.082, 0.054, 0.112);
     head.add(lamp);
-    // 下巴带
-    head.add(box(0.15, 0.022, 0.03, strapMat, 0, -0.055, 0.045, { r: 0.01 }));
+    head.add(box(0.146, 0.022, 0.03, strapMat, 0, -0.058, 0.044, { r: 0.01 }));
+
+    if (GEAR) {
+      /* 夜视仪：盔前座 + 支架 + 双筒镜体 */
+      head.add(box(0.05, 0.048, 0.028, metalMat, 0, 0.086, 0.108, { r: 0.008 }));
+      head.add(box(0.028, 0.05, 0.058, metalMat, 0, 0.07, 0.136, { r: 0.006 }));
+      head.add(box(0.104, 0.06, 0.05, nvgMat, 0, 0.045, 0.16, { r: 0.016 }));
+      [-1, 1].forEach((s) => {
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.042, 10), nvgMat);
+        tube.rotation.x = Math.PI / 2;
+        tube.position.set(s * 0.03, 0.045, 0.194);
+        head.add(tube);
+        const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.008, 10), visorMat);
+        eye.rotation.x = Math.PI / 2;
+        eye.position.set(s * 0.03, 0.045, 0.212);
+        head.add(eye);
+      });
+      // 麦克风：从耳罩绕到嘴前
+      const micA = new THREE.Vector3(-0.11, -0.015, 0.03);
+      const micB = new THREE.Vector3(-0.05, -0.062, 0.084);
+      head.add(rod(micA, micB, 0.0045, metalMat));
+      const micTip = ball(0.011, gearMat, 6);
+      micTip.position.copy(micB);
+      head.add(micTip);
+    }
 
     /* ---------- 武器 ---------- */
     this.gun = new THREE.Group();
@@ -344,13 +538,15 @@
       this.tag = nameTag(name, team === 0 ? '#4d9bff' : '#ff5a48');
       root.add(this.tag);
     }
-    // 只有主要体块投影：小配件不参与阴影通道，避免每个角色的阴影绘制翻倍
+    // 投影白名单：主要体块 + 贴在身上的装备；导轨/头灯/天线等小件不投影，避免阴影绘制随角色数翻倍
     root.traverse((o) => {
       if (o.isMesh) o.castShadow = false;
     });
-    [body, vest, skull, dome, pack].forEach((m) => {
+    [body, vest, skull, dome, pack].concat(shadowParts).forEach((m) => {
       m.castShadow = true;
     });
+    /** 供画质档位/对比页按需开关的「配件投影」集合（主投影体不在此列） */
+    this.shadowParts = shadowParts;
     this.legL.traverse((o) => {
       if (o.isMesh) o.castShadow = true;
     });
@@ -370,8 +566,9 @@
 
   /** 切换感染外观：护甲/头盔变为病态色，武器换成利爪 */
   CharacterModel.prototype.setInfected = function (on) {
-    this.vestMat.color.setHex(on ? 0x6d3b2a : TEAM_COLOR[this.baseTeam] || TEAM_COLOR[0]);
-    this.helmetMat.color.setHex(on ? 0x4c2b21 : TEAM_COLOR[this.baseTeam] || TEAM_COLOR[0]);
+    this.vestMat.color.setHex(on ? 0x6d3b2a : this.vestBase);
+    this.helmetMat.color.setHex(on ? 0x4c2b21 : this.helmetBase);
+    this.teamMat.color.setHex(on ? 0x7a3f26 : TEAM_COLOR[this.baseTeam] || TEAM_COLOR[0]);
     this.setWeapon(on ? 'infected' : 'ak47');
   };
 
@@ -447,7 +644,7 @@
     this.armR.swing.rotation.x = -swing * 0.55;
     // 躯干：反向扭转 + 起伏
     this.torso.rotation.y = -swing * 0.22;
-    this.torso.position.y = 0.94 + Math.abs(Math.sin(this.phase)) * 0.022 * k;
+    this.torso.position.y = this.hipY + Math.abs(Math.sin(this.phase)) * 0.022 * k;
     // 头部：抵消部分躯干扭转，保持视线稳定
     this.head.rotation.y = swing * 0.12;
     this.head.rotation.x = -this.torso.rotation.y * 0.6 - pitch;

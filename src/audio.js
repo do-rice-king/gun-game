@@ -212,6 +212,69 @@
       tone(d, t, 0.09, 0.3, 'triangle', 880);
       tone(d, t + 0.09, 0.18, 0.32, 'triangle', 1320);
     },
+    /* 连杀播报：逐档升调的双音/多音叠加上行短促噪声 */
+    streak2(d, t) {
+      tone(d, t, 0.09, 0.3, 'triangle', 660);
+      tone(d, t + 0.09, 0.16, 0.32, 'triangle', 880);
+    },
+    streak3(d, t) {
+      tone(d, t, 0.08, 0.28, 'triangle', 660);
+      tone(d, t + 0.08, 0.08, 0.28, 'triangle', 880);
+      tone(d, t + 0.16, 0.2, 0.32, 'triangle', 1175);
+    },
+    streak4(d, t) {
+      tone(d, t, 0.07, 0.26, 'triangle', 660);
+      tone(d, t + 0.07, 0.07, 0.26, 'triangle', 880);
+      tone(d, t + 0.14, 0.07, 0.28, 'triangle', 1175);
+      tone(d, t + 0.21, 0.24, 0.34, 'triangle', 1568);
+      noise(d, t + 0.21, 0.06, 0.14, 'highpass', 5000, null, 1);
+    },
+    streak5(d, t) {
+      tone(d, t, 0.065, 0.25, 'triangle', 660);
+      tone(d, t + 0.065, 0.065, 0.25, 'triangle', 880);
+      tone(d, t + 0.13, 0.065, 0.26, 'triangle', 1175);
+      tone(d, t + 0.195, 0.065, 0.28, 'triangle', 1568);
+      tone(d, t + 0.26, 0.28, 0.34, 'triangle', 2093);
+      noise(d, t + 0.26, 0.07, 0.16, 'highpass', 5200, null, 1);
+    },
+    streak6(d, t) {
+      tone(d, t, 0.06, 0.24, 'triangle', 660);
+      tone(d, t + 0.06, 0.06, 0.24, 'triangle', 880);
+      tone(d, t + 0.12, 0.06, 0.25, 'triangle', 1175);
+      tone(d, t + 0.18, 0.06, 0.27, 'triangle', 1568);
+      tone(d, t + 0.24, 0.32, 0.34, 'triangle', 2093);
+      tone(d, t + 0.24, 0.3, 0.22, 'sawtooth', 110, 70);
+      noise(d, t + 0.24, 0.08, 0.18, 'highpass', 5400, null, 1);
+    },
+    /* 投掷物：出手风声（掠过空气的带通噪声扫频） */
+    nadeThrow(d, t) {
+      noise(d, t, 0.16, 0.3, 'bandpass', 1800, 600, 1.2);
+      tone(d, t, 0.05, 0.12, 'sine', 220, 120);
+    },
+    /* 爆炸：低频冲击 + 中频爆裂噪声 + 长尾嘶声 */
+    explode(d, t) {
+      tone(d, t, 0.42, 0.95, 'sine', 120, 32);
+      tone(d, t, 0.18, 0.55, 'triangle', 260, 70);
+      noise(d, t, 0.09, 0.85, 'highpass', 2400, null, 0.6);
+      noise(d, t, 0.34, 0.6, 'lowpass', 1800, 400, 0.7);
+      noise(d, t + 0.05, 0.7, 0.22, 'lowpass', 900, 180, 0.5);
+    },
+    /* 闪光弹：爆开的短促脆响 */
+    flashPop(d, t) {
+      noise(d, t, 0.06, 0.45, 'highpass', 3200, null, 0.8);
+      tone(d, t, 0.05, 0.26, 'triangle', 900, 420);
+    },
+    /* 耳鸣：被闪后的高频持续鸣响 */
+    flash(d, t) {
+      tone(d, t, 2.4, 0.3, 'sine', 4000, 3900);
+      tone(d, t + 0.02, 2.2, 0.16, 'sine', 5600, 5200);
+      noise(d, t, 1.2, 0.09, 'highpass', 6000, null, 1);
+    },
+    /* 烟雾弹：低沉嘶声 */
+    smoke(d, t) {
+      noise(d, t, 1.2, 0.3, 'lowpass', 700, 260, 0.7);
+      noise(d, t + 0.05, 0.9, 0.16, 'bandpass', 1200, 500, 0.8);
+    },
     hurt(d, t) {
       tone(d, t, 0.18, 0.8, 'sine', 140, 50);
       noise(d, t, 0.12, 0.5, 'lowpass', 700, null, 0.6);

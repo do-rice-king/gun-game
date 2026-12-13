@@ -1,5 +1,7 @@
-/* 轻量 GLB 解析器：只支持本项目需要的 glTF 2.0 子集（静态网格 + PBR 贴图 + 节点层级）。
- * 不依赖 GLTFLoader / ESM / fetch，因此 file:// 双击打开也能加载内嵌模型。 */
+/* 轻量 GLB 解析器：支持静态网格 + PBR 贴图 + 节点层级，以及骨骼蒙皮与动画
+ * （JOINTS_0 / WEIGHTS_0 / skins / animations → SkinnedMesh / Skeleton / AnimationClip）。
+ * 不依赖 GLTFLoader / ESM / fetch，因此 file:// 双击打开也能加载内嵌模型。
+ * 注意：vendor 的 UMD 构建不含 SkeletonUtils，克隆带骨骼的场景请用 GL.cloneSkinned()。 */
 (function () {
   'use strict';
   const FPS = (window.FPS = window.FPS || {});
@@ -7,7 +9,8 @@
 
   const COMP = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
   const SIZE = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
-  const NUM = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+  // inverseBindMatrices 是 MAT4，必须按 16 个 float/元素读，否则骨骼逆绑定矩阵会丢失
+  const NUM = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 
   /** base64 → ArrayBuffer */
   GL.decode = function (b64) {
@@ -161,10 +164,25 @@
     function geometry(prim) {
       const g = new THREE.BufferGeometry();
       for (const key in prim.attributes) {
+        const ai = prim.attributes[key];
+        const acc = json.accessors[ai];
+        const n = NUM[acc.type] || 1;
+        // 蒙皮属性：JOINTS_0 必须是整型索引（不能走 floatArray / normalize），
+        // WEIGHTS_0 是 0..1 权重（normalized ubyte/ushort 已在 accessor() 里归一化）。
+        if (key === 'JOINTS_0') {
+          let a = accessor(ai);
+          if (!(a instanceof Uint16Array || a instanceof Uint8Array)) a = new Uint16Array(a);
+          g.setAttribute('skinIndex', new THREE.BufferAttribute(a, n));
+          continue;
+        }
+        if (key === 'WEIGHTS_0') {
+          g.setAttribute('skinWeight', new THREE.BufferAttribute(floatArray(accessor(ai)), n));
+          continue;
+        }
         const name = key === 'POSITION' ? 'position' : key === 'NORMAL' ? 'normal'
           : key === 'TEXCOORD_0' ? 'uv' : key === 'TEXCOORD_1' ? 'uv1' : key === 'COLOR_0' ? 'color' : null;
         if (!name) continue;
-        g.setAttribute(name, new THREE.BufferAttribute(floatArray(accessor(prim.attributes[key])), name === 'color' && NUM[json.accessors[prim.attributes[key]].type] === 4 ? 4 : NUM[json.accessors[prim.attributes[key]].type]));
+        g.setAttribute(name, new THREE.BufferAttribute(floatArray(accessor(ai)), name === 'color' && n === 4 ? 4 : n));
       }
       if (prim.indices != null) g.setIndex(new THREE.BufferAttribute(accessor(prim.indices), 1));
       if (!g.getAttribute('normal')) g.computeVertexNormals();
@@ -184,26 +202,41 @@
       }
       return base;
     }
-    function meshObject(mi, name) {
+    // 带 skin 的节点先建成 SkinnedMesh，等 Skeleton 就绪后统一 bind
+    const bindQueue = [];
+    function makeMesh(p, nm, skinIndex) {
+      const mesh = skinIndex == null
+        ? new THREE.Mesh(geometry(p), materialFor(p))
+        : new THREE.SkinnedMesh(geometry(p), materialFor(p));
+      mesh.name = nm;
+      if (skinIndex != null) bindQueue.push({ mesh: mesh, skin: skinIndex });
+      return mesh;
+    }
+    function meshObject(mi, name, skinIndex) {
       const def = json.meshes[mi];
       if (def.primitives.length === 1) {
-        const p = def.primitives[0];
-        const mesh = new THREE.Mesh(geometry(p), materialFor(p));
-        mesh.name = name || def.name || '';
-        return mesh;
+        return makeMesh(def.primitives[0], name || def.name || '', skinIndex);
       }
       const group = new THREE.Group();
       group.name = name || def.name || '';
       def.primitives.forEach((p, i) => {
-        const mesh = new THREE.Mesh(geometry(p), materialFor(p));
-        mesh.name = (name || def.name || 'part') + '_' + i;
-        group.add(mesh);
+        group.add(makeMesh(p, (name || def.name || 'part') + '_' + i, skinIndex));
       });
       return group;
     }
+    // skin.joints 引用的节点必须是 Bone，Skeleton 才能驱动它们
+    // glTF 节点名常带 PropertyBinding 保留字符（Mixamo 的 "mixamorig:Hips" 里的 ':'），
+    // 而 parseTrackName 不接受 ':' → GLTFLoader 会先 sanitizeNodeName；这里必须同步做，
+    // 否则 AnimationClip 的轨道名绑不到骨骼（动画静默不动）。
+    const sanitizeName = (s) => (THREE.PropertyBinding && THREE.PropertyBinding.sanitizeNodeName)
+      ? THREE.PropertyBinding.sanitizeNodeName(s) : s;
+    const jointNodes = new Set();
+    (json.skins || []).forEach((s) => (s.joints || []).forEach((j) => jointNodes.add(j)));
     const nodes = json.nodes.map((n, i) => {
-      const o = n.mesh != null ? meshObject(n.mesh, n.name) : new THREE.Group();
-      if (n.name) o.name = n.name;
+      const nm = n.name == null ? null : sanitizeName(n.name);
+      const o = n.mesh != null ? meshObject(n.mesh, nm, n.skin)
+        : jointNodes.has(i) ? new THREE.Bone() : new THREE.Group();
+      if (nm) o.name = nm;
       else o.name = 'node' + i;
       if (n.matrix) {
         o.matrix.fromArray(n.matrix);
@@ -221,13 +254,68 @@
     roots.forEach((i) => scene.add(nodes[i]));
     scene.updateMatrixWorld(true);
 
+    /* ---- 骨骼：json.skins → Bone 层级 + Skeleton + inverseBind ---- */
+    const skeletons = (json.skins || []).map((s) => {
+      const bones = (s.joints || []).map((ji) => nodes[ji]);
+      let inverses = null;
+      if (s.inverseBindMatrices != null) {
+        const a = floatArray(accessor(s.inverseBindMatrices));
+        inverses = [];
+        for (let i = 0; i < a.length / 16; i++) inverses.push(new THREE.Matrix4().fromArray(a, i * 16));
+      }
+      return { skeleton: new THREE.Skeleton(bones, inverses), bones: bones };
+    });
+    const skinnedMeshes = [];
+    bindQueue.forEach((e) => {
+      const sk = skeletons[e.skin];
+      if (!sk) return;
+      // 与 GLTFLoader 一致：bindMatrix 传单位阵（不是 mesh.matrixWorld）。
+      // attached 模式下 bindMatrixInverse 每帧由 matrixWorld 求逆覆盖；
+      // 传 matrixWorld 会让顶点在世界空间被重复变换，蒙皮被拉成细条。
+      e.mesh.bind(sk.skeleton, new THREE.Matrix4());
+      skinnedMeshes.push(e.mesh);
+    });
+
+    /* ---- 动画：json.animations → AnimationClip（交给外部 AnimationMixer 播放） ---- */
+    const PATH = { translation: 'position', rotation: 'quaternion', scale: 'scale', weights: 'morphTargetInfluences' };
+    const animations = (json.animations || []).map((a, ai) => {
+      const tracks = [];
+      (a.channels || []).forEach((ch) => {
+        const s = a.samplers[ch.sampler];
+        const node = nodes[ch.target.node];
+        const path = PATH[ch.target.path];
+        if (!s || !node || !path) return;
+        const times = floatArray(accessor(s.input));
+        const n = NUM[json.accessors[s.output].type] || 1;
+        let values = floatArray(accessor(s.output));
+        // CUBICSPLINE 每段是 (inTangent, value, outTangent)，这里取 value 段并降级为线性
+        if (s.interpolation === 'CUBICSPLINE') {
+          const v = new Float32Array(times.length * n);
+          for (let i = 0; i < times.length; i++) {
+            for (let c = 0; c < n; c++) v[i * n + c] = values[(i * 3 + 1) * n + c];
+          }
+          values = v;
+        }
+        const trackName = node.name + '.' + path;
+        let track;
+        if (path === 'quaternion') track = new THREE.QuaternionKeyframeTrack(trackName, times, values);
+        else if (path === 'morphTargetInfluences') track = new THREE.NumberKeyframeTrack(trackName, times, values);
+        else track = new THREE.VectorKeyframeTrack(trackName, times, values);
+        if (s.interpolation === 'STEP' && THREE.InterpolateDiscrete != null) {
+          track.setInterpolation(THREE.InterpolateDiscrete);
+        }
+        tracks.push(track);
+      });
+      return new THREE.AnimationClip(a.name || 'animation_' + ai, -1, tracks);
+    });
+
     /* ---- 枪口 / 可动件 ---- */
     const box = new THREE.Box3().setFromObject(scene);
     let minZ = Infinity;
     let sx = 0, sy = 0, n = 0;
     const v = new THREE.Vector3();
     scene.traverse((o) => {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.isSkinnedMesh) return; // 蒙皮网格顶点在 bind pose，不能拿 matrixWorld 推断枪口
       const pos = o.geometry.getAttribute('position');
       if (!pos) return;
       for (let i = 0; i < pos.count; i++) {
@@ -250,7 +338,33 @@
       mag: find(/(^|_)mag(azine)?/i),
       bolt: find(/bolt/i),
       bounds: box,
+      // 骨骼/动画扩展：静态枪模这些字段为空，行为与之前完全一致
+      skeletons: skeletons,
+      bones: skeletons.reduce((a, s) => a.concat(s.bones), []),
+      skinnedMeshes: skinnedMeshes,
+      animations: animations,
     };
+  };
+
+  /**
+   * 重绑定克隆：Object3D.clone(true) 不会把 SkinnedMesh.skeleton.bones
+   * 重映射到克隆出来的新 Bone（three 官方用 SkeletonUtils.clone 解决，
+   * 但 vendor 的 UMD 构建不含 SkeletonUtils），这里按 traverse 顺序一一对应。
+   */
+  GL.cloneSkinned = function (scene) {
+    const cloned = scene.clone(true);
+    const srcBones = [], dstBones = [];
+    scene.traverse((o) => { if (o.isBone) srcBones.push(o); });
+    cloned.traverse((o) => { if (o.isBone) dstBones.push(o); });
+    const map = new Map();
+    srcBones.forEach((b, i) => { if (dstBones[i]) map.set(b, dstBones[i]); });
+    cloned.traverse((o) => {
+      if (!o.isSkinnedMesh || !o.skeleton) return;
+      const bones = o.skeleton.bones.map((b) => map.get(b) || b);
+      const inverses = o.skeleton.boneInverses.map((m) => m.clone());
+      o.bind(new THREE.Skeleton(bones, inverses), o.bindMatrix.clone());
+    });
+    return cloned;
   };
 
   GL.dataURI = dataURI;

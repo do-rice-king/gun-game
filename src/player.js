@@ -21,6 +21,7 @@
     this.tuckAllowed = 0; // 是否允许收脚（只有在空中按下蹲键才置位）
     this.crouchHeld = 0; // 上一帧蹲键是否按住
     this.groundY = null; // 贴地时碰撞体下沿（地面）高度
+    FPS.Physics.setHitLift(this.pos, 0); // 受击盒收脚量：初始为 0，每帧在 update 里同步
   }
   Player.prototype = Object.create(FPS.Combatant.prototype);
   Player.prototype.constructor = Player;
@@ -38,6 +39,7 @@
       cam.rotation.set(this.pitch * (1 - e) + e * 0.25, this.yaw, e * 0.55);
       this.lookDX = 0;
       this.lookDY = 0;
+      FPS.Physics.setHitLift(this.pos, 0); // 阵亡时清掉收脚量，避免复活首帧用旧值判定
       return;
     }
     this.deathT = 0;
@@ -157,6 +159,8 @@
     this.onGround = res.ground;
     // 落地后按住蹲键再跳不再收脚
     if (res.ground) this.tuckAllowed = 0;
+    // 同步收脚量到物理层：受击盒下沿与移动碰撞盒下沿保持一致（Bot 不登记，判定不变）
+    FPS.Physics.setHitLift(this.pos, this.footLift);
 
     // 脚步声
     const hs = Math.hypot(this.vel.x, this.vel.z);

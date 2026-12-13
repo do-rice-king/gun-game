@@ -246,6 +246,34 @@
     return hit ? { t: bestT, box: hit, nx: hnx, ny: hny, nz: hnz } : null;
   };
 
+  /**
+   * 线段 AB 是否与球（球心 c、半径 r）相交。
+   * 用于烟雾遮挡视线：Bot 的视线段穿过烟云球即视为被挡住。
+   * 起点已在球内也算相交。
+   */
+  P.segHitsSphere = function (ax, ay, az, bx, by, bz, cx, cy, cz, r) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const fx = ax - cx;
+    const fy = ay - cy;
+    const fz = az - cz;
+    const a = dx * dx + dy * dy + dz * dz;
+    if (a < 1e-9) {
+      // 退化线段：看起点是否在球内
+      return fx * fx + fy * fy + fz * fz <= r * r;
+    }
+    const b = 2 * (fx * dx + fy * dy + fz * dz);
+    const c = fx * fx + fy * fy + fz * fz - r * r;
+    if (c <= 0) return true; // 起点在球内
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return false;
+    const sq = Math.sqrt(disc);
+    const t1 = (-b - sq) / (2 * a);
+    const t2 = (-b + sq) / (2 * a);
+    return (t1 >= 0 && t1 <= 1) || (t2 >= 0 && t2 <= 1);
+  };
+
   /** 两点之间是否无遮挡 */
   P.los = function (ax, ay, az, bx, by, bz, colliders) {
     const dx = bx - ax;
@@ -263,13 +291,34 @@
   const LEG_TOP = 0.75;
 
   /**
+   * 受击盒收脚量登记表：pos（角色脚底坐标对象）→ 脚底抬起高度（footLift）。
+   * 玩家每帧登记当前收脚量，命中判定据此把受击盒下沿抬到与移动碰撞盒下沿一致；
+   * 未登记的角色（Bot 等）收脚量按 0 处理，受击判定与改动前完全一致。
+   */
+  const hitLifts = new WeakMap();
+
+  /** 登记角色当前收脚量：脚底相对 pos.y 抬起的高度 */
+  P.setHitLift = function (pos, lift) {
+    if (pos) hitLifts.set(pos, lift > 0 ? lift : 0);
+  };
+
+  /** 读取角色当前收脚量；未登记视为 0 */
+  P.getHitLift = function (pos) {
+    return (pos && hitLifts.get(pos)) || 0;
+  };
+
+  /**
    * 射线与角色命中盒（头部球 + 身体盒），返回 { t, zone } 或 null。pos 为脚底。
    * crouch 为下蹲程度（0~1）：压低头、身与腿的判定高度，使下蹲时更不易被击中。
+   * 收脚量（footLift，已登记的角色才生效）：受击盒下沿随移动碰撞盒一起抬高，
+   * 头、身、腿的分界仍相对 pos.y（碰撞盒顶不随收脚变化，头顶判定不下移）。
    */
   P.rayHitActor = function (ox, oy, oz, dx, dy, dz, maxT, pos, crouch) {
     let best = maxT;
     let zone = null;
     const c = crouch || 0;
+    const lift = hitLifts.get(pos) || 0; // 收脚量：受击盒下沿与移动碰撞盒下沿对齐
+    const base = pos.y + lift; // 受击盒下沿（脚底）
     const headY = HEAD_Y - c * 0.34; // 1.56 → 1.22
     const bodyTop = BODY_TOP - c * 0.4; // 1.42 → 1.02
     const legTop = LEG_TOP - c * 0.25; // 0.75 → 0.50
@@ -296,7 +345,7 @@
       if (a === 0) {
         minV = pos.x - BODY_HALF; maxV = pos.x + BODY_HALF; oV = ox; dV = dx;
       } else if (a === 1) {
-        minV = pos.y; maxV = pos.y + bodyTop; oV = oy; dV = dy;
+        minV = base; maxV = pos.y + bodyTop; oV = oy; dV = dy;
       } else {
         minV = pos.z - BODY_HALF; maxV = pos.z + BODY_HALF; oV = oz; dV = dz;
       }

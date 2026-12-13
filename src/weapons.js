@@ -6,6 +6,26 @@
   const DEG = Math.PI / 180;
   const BASE_POS = new THREE.Vector3(0.2, -0.2, -0.62);
   const G = FPS.Gfx;
+  // 第一人称真手臂：把 GLB 士兵的 gun-local 坐标系对齐到 VM 枪模型。
+  // gun-local 是 +Z 向前，VM 枪是 -Z 向前，故中间要转 180°。
+  const _vmMat = new THREE.Matrix4();
+  const _vmFlip = new THREE.Matrix4().makeRotationY(Math.PI);
+  const _vmGunInv = new THREE.Matrix4();
+  const QP = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams('');
+  // ?arms=0：第一人称只显示精细枪模，不显示任何手臂。
+  const NO_ARMS = QP.get('arms') === '0';
+  // 第一人称 viewmodel（2026-12-13 定稿）：默认 CF/CSGO 风格——枪托落到相机后方不可见、
+  // 不显示手臂，画面以枪为主角；?vm=classic 回退到旧的「迷彩手臂+完整枪」观感。
+  // 可调参数（CF 模式）：s=枪缩放 fov=视角 x/y/z=枪位置 ry=枪口朝向 arm=1 显示程序化手臂
+  const CF_VM = QP.get('vm') !== 'classic';
+  const _cfnum = (k, d) => { const v = parseFloat(QP.get(k)); return isNaN(v) ? d : v; };
+  const CF_NO_ARMS = (CF_VM && QP.get('arm') !== '1') || NO_ARMS;
+  // 定稿（2026-12-13）：把枪沿 +Z 朝相机拉近到 z=-0.38，木枪托落到相机近裁剪面后方自动消失，
+  // 只剩机匣/护木/枪管/弹匣，观感接近 CF/CSGO「枪托在相机后」。scale 0.52 配合控制枪身占比。
+  const CF_VM_SCALE = _cfnum('s', 0.52);      // CF 枪模缩放（定稿 0.52）
+  const CF_VM_FOV = _cfnum('fov', 52);         // viewmodel FOV（默认 55）
+  const CF_BASE_POS = new THREE.Vector3(_cfnum('x', 0.20), _cfnum('y', -0.18), _cfnum('z', -0.38));
+  let useGLBArms = false; // 由 Weapons 构造器在真手臂可用时置位；buildViewModel 据此决定是否加程序化手臂
   const LOWER_TIME = 0.16; // 收枪固定时长（秒）
   const WHEEL_THRESHOLD = 1; // 滚轮累计滚动量达到该值才触发一次切枪
   const WHEEL_COOLDOWN = 0.08; // 滚轮触发后的冷却（秒）
@@ -20,14 +40,18 @@
     const gun = G.buildGun(id, 1);
     const g = new THREE.Group();
     g.add(gun.group);
-    g.add(G.buildArms(gun.handZ));
-    // 真实 GLB 枪模按米建模、尺寸比原程序化模型大：整体缩放并抬高，
-    // 必须连同手臂一起处理，否则手与枪会脱节。
-    if (gun.source === 'glb') {
+    if (!CF_NO_ARMS && !useGLBArms) g.add(G.buildArms(gun.handZ));
+    // 真实 GLB 枪模按米建模、尺寸比原程序化模型大：整体缩放并抬高。
+    // CF 模式对【所有枪】统一按 s 缩放（程序化枪基准 1.0、GLB 枪基准 0.62），
+    // 这样 s 越小枪在视野里占比越小；手臂隐藏后不再需要顾虑手与枪脱节。
+    if (CF_VM) {
+      g.scale.setScalar(CF_VM_SCALE);
+      g.position.y += 0.08;
+    } else if (gun.source === 'glb') {
       g.scale.setScalar(0.62);
       g.position.y += 0.1;
     }
-    g.rotation.y = 0.05; // 枪口略微指向准星
+    g.rotation.y = CF_VM ? _cfnum('ry', 0.05) : 0.05; // CF 模式可用 ry 调整枪口朝向（弧度）
     return { group: g, muzzle: gun.muzzle, mag: gun.mag, magY: gun.mag ? gun.mag.position.y : 0 };
   }
 
@@ -50,13 +74,25 @@
     this.swingDur = 0.3;
 
     this.vmScene = new THREE.Scene();
-    this.vmCamera = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
+    this.vmCamera = new THREE.PerspectiveCamera(CF_VM ? CF_VM_FOV : 55, 1, 0.01, 10);
     const sun = new THREE.DirectionalLight(0xfff4e0, 3.4);
     sun.position.set(-1.5, 3, 2);
     this.vmScene.add(sun);
 
     this.root = new THREE.Group();
     this.vmScene.add(this.root);
+
+    // 第一人称真手臂（GLB 模式默认开，?vmarms=0 可关；模板不可用则自动回退程序化手臂）
+    this.viewArms = null;
+    if (!CF_NO_ARMS && FPS.GLBActor && FPS.GLBActor.enabled() && QP.get('vmarms') === '1') {
+      this.viewArms = FPS.GLBActor.buildViewArms(0);
+      if (this.viewArms) {
+        const cfg = FPS.GLBActor.CFG;
+        _vmGunInv.makeTranslation(0, -cfg.gunY, -cfg.gunZ);
+        this.root.add(this.viewArms.root);
+        useGLBArms = true;
+      }
+    }
 
     // 枪口火光：两片交叉的纵向面 + 一片正对镜头
     const flashMat = new THREE.MeshBasicMaterial({
@@ -625,10 +661,11 @@
       rz += -0.6 * wind + 1.1 * slash;
     }
 
+    const bp = CF_VM ? CF_BASE_POS : BASE_POS;
     this.root.position.set(
-      BASE_POS.x + bobX + this.swayX + ox,
-      BASE_POS.y + bobY + this.swayY - drop - (p.crouch || 0) * 0.1 + oy,
-      BASE_POS.z + this.kickZ + oz
+      bp.x + bobX + this.swayX + ox,
+      bp.y + bobY + this.swayY - drop - (p.crouch || 0) * 0.1 + oy,
+      bp.z + this.kickZ + oz
     );
     this.root.rotation.set(
       this.kickRot + tilt + rx - this.swayY * 1.5,
@@ -636,6 +673,26 @@
       roll + rz - this.swayX * 2
     );
     this.root.visible = p.alive && this.scopeT < 0.5;
+
+    /* 真手臂对齐：每帧把角色实例的 gun-local 原点/朝向贴到当前 VM 枪组，
+     * 再跑同一套持枪 IK。手因此始终贴在握把和护木上，且随枪的摆动/换弹一起动。 */
+    if (this.viewArms) {
+      const va = this.viewArms;
+      const vm = this.models[this.def.id];
+      const gunGroup = vm && vm.group;
+      const show = !!gunGroup && !this.infected && this.root.visible && gunGroup.visible;
+      if (show) {
+        this.root.updateWorldMatrix(true, false);
+        gunGroup.updateWorldMatrix(true, false);
+        // root 局部下枪组的变换 = inverse(root.world) * gun.world
+        _vmMat.copy(this.root.matrixWorld).invert().multiply(gunGroup.matrixWorld);
+        // gun-local(+Z) → VM 枪(-Z)，再平移掉 gun 在角色身上的挂点
+        _vmMat.multiply(_vmFlip).multiply(_vmGunInv);
+        _vmMat.decompose(va.root.position, va.root.quaternion, va.root.scale);
+        va.update(dt, speed);
+      }
+      va.root.visible = show;
+    }
   };
 
   Weapons.prototype.resize = function (aspect) {

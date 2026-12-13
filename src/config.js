@@ -564,6 +564,131 @@
   /** 方案名最大长度 */
   FPS.BAG_NAME_MAX = 12;
 
+  /* ---------- 爆头与连杀播报（纯反馈，不含任何奖励） ----------
+   * window: 连杀窗口（秒）。两次击杀间隔超过它 → 连杀计数归零。
+   * tiers:  播报档位，按连杀数取「不超过该数的最后一档」。
+   *         at=连杀数, text=播报文案, cls=样式类, dur=显示时长（秒）,
+   *         color=文字色, size=字号（px）, sound=音效名, vol=音量。
+   * headTag: 爆头击杀时追加在文案后的金色后缀。
+   * botFeed: 击杀信息栏里给 Bot 连杀加的灰色角标样式类。
+   * playerFeed: 击杀信息栏里给玩家连杀加的角标样式类（比 Bot 的更醒目）。
+   */
+  FPS.BROADCAST = {
+    window: 6,
+    tiers: [
+      { at: 2, text: '双杀', cls: 's2', dur: 1.4, color: '#9fd3ff', size: 30, sound: 'streak2', vol: 0.7 },
+      { at: 3, text: '三连杀', cls: 's3', dur: 1.6, color: '#ffd166', size: 36, sound: 'streak3', vol: 0.75 },
+      { at: 4, text: '四连杀', cls: 's4', dur: 1.8, color: '#ff9f43', size: 42, sound: 'streak4', vol: 0.8 },
+      { at: 5, text: '五连杀', cls: 's5', dur: 2.0, color: '#ff6b4a', size: 46, sound: 'streak5', vol: 0.85 },
+      { at: 6, text: '暴走', cls: 's6', dur: 2.0, color: '#ff4d3d', size: 52, sound: 'streak6', vol: 0.9 },
+    ],
+    headTag: '· 爆头',
+    botFeed: 'sb',
+    playerFeed: 'sp',
+    feedMinStreak: 2,
+  };
+  /** 按连杀数取档位（返回不超过该连杀数的最后一档；不足 2 连返回 null） */
+  FPS.broadcastTier = function (streak) {
+    const ts = FPS.BROADCAST.tiers;
+    for (let i = ts.length - 1; i >= 0; i--) if (streak >= ts[i].at) return ts[i];
+    return null;
+  };
+
+  /* ---------- 投掷物（第一版：破片手雷） ----------
+   * frag 为破片手雷：抛物线飞行 → 落地/触墙反弹 → 引信到时爆炸 → 范围伤害。
+   * 数值全部集中在这里，改这一处即可调平衡。
+   */
+  FPS.THROWABLES = {
+    frag: {
+      id: 'frag', name: '破片手雷', cls: '投掷物', price: 600,
+      count: 2, // 每局携带数量（解锁后）
+      speed: 16, // 出手初速（米/秒）
+      up: 12, // 出手时向上抬角（度）
+      spread: 3, // 出手随机扰动（度）
+      gravity: 20, // 重力（米/秒²）
+      drag: 0.06, // 空气阻力（每秒衰减比例）
+      radius: 0.12, // 碰撞半径（米）
+      restitution: 0.35, // 法向反弹保留比例
+      friction: 0.8, // 切向保留比例
+      restSpeed: 0.6, // 低于此速度视为静止
+      fuse: 3.0, // 引信（秒，含飞行时间）
+      blastRadius: 6.0, // 爆炸半径（米）
+      blastDamage: 120, // 中心伤害
+      wallFactor: 0.35, // 视线被墙挡住时的伤害系数
+      shockRadius: 2.2, // 冲击波视觉半径
+    },
+    /** 闪光弹：无直接伤害，改为强光 + 致盲（正对最久，侧向仍有基础时长） */
+    flash: {
+      id: 'flash', name: '闪光弹', cls: '投掷物', price: 900,
+      count: 2, // 每局携带数量（解锁后）
+      speed: 16, // 出手初速（米/秒）
+      up: 12, // 出手时向上抬角（度）
+      spread: 3, // 出手随机扰动（度）
+      gravity: 20, // 重力（米/秒²）
+      drag: 0.06, // 空气阻力（每秒衰减比例）
+      radius: 0.12, // 碰撞半径（米）
+      restitution: 0.35, // 法向反弹保留比例
+      friction: 0.8, // 切向保留比例
+      restSpeed: 0.6, // 低于此速度视为静止
+      fuse: 1.6, // 引信（秒，含飞行时间）
+      blastRadius: 12.0, // 有效致盲半径（米）
+      blastDamage: 0, // 闪光弹不造成直接伤害
+      wallFactor: 1, // 闪光不因遮挡衰减
+      flash: true, // 标记为闪光类（走强光 + 致盲分支，不走范围伤害）
+      lightIntensity: 320, // 爆闪点光峰值强度
+      lightDuration: 0.4, // 爆闪点光持续时间（秒）
+      maxBlind: 3.0, // 正面近距离的最大致盲时长（秒）
+      sideBlind: 1.0, // 侧向（背对爆炸点）的基础致盲时长（秒）
+      botBlindMin: 1.2, // Bot 致盲时长下限（秒）
+      botBlindMax: 2.5, // Bot 致盲时长上限（秒）
+    },
+    /** 烟雾弹：不造成伤害，落地后生成持续烟雾云 */
+    smoke: {
+      id: 'smoke', name: '烟雾弹', cls: '投掷物', price: 700,
+      count: 2, // 每局携带数量（解锁后）
+      speed: 16, // 出手初速（米/秒）
+      up: 12, // 出手时向上抬角（度）
+      spread: 3, // 出手随机扰动（度）
+      gravity: 20, // 重力（米/秒²）
+      drag: 0.06, // 空气阻力（每秒衰减比例）
+      radius: 0.12, // 碰撞半径（米）
+      restitution: 0.35, // 法向反弹保留比例
+      friction: 0.8, // 切向保留比例
+      restSpeed: 0.6, // 低于此速度视为静止
+      fuse: 1.5, // 引信（秒，含飞行时间）
+      blastRadius: 3.5, // 烟云半径（米）
+      blastDamage: 0, // 烟雾弹不造成直接伤害
+      wallFactor: 1, // 烟雾不因遮挡衰减
+      smoke: true, // 标记为烟雾类（走烟云分支，不走范围伤害）
+    },
+  };
+  /** 投掷物展示顺序 */
+  FPS.THROWABLE_ORDER = ['frag', 'flash', 'smoke'];
+
+  /**
+   * 烟雾的全局口径配置。
+   * 设计报告默认口径是「只对 Bot 生效」：Bot 看不见穿烟的玩家，玩家只是视野被烟挡住，
+   * 但玩家自己的射击/视线判定不受影响。用户尚未拍板是否做成双向，所以做成可改配置项，
+   * 改这里即可切换口径，不需要改逻辑代码。
+   */
+  FPS.SMOKE = {
+    blocksBotVision: true, // Bot 的视线被烟切断
+    blocksPlayerVision: false, // 玩家的视线判定不被烟影响（仅视觉遮挡）
+    cloudDuration: 18, // 烟云持续时间（秒）
+    cloudRadius: 3.5, // 烟云半径（米）
+    cloudHeight: 1.6, // 烟云中心离地高度（米）
+    particleRate: 16, // 每秒生成的烟尘粒子数
+    cloudSprites: 3, // 每团烟云用几团大尺度软云表现
+  };
+
+  /** 投掷物通用规则 */
+  FPS.NADE = {
+    maxActive: 8, // 同屏最多存在的手雷数
+    /** 队友伤害：false = 手雷不伤队友（伤害 0、击杀不计入投掷者），true = 按 teamDamage 折算 */
+    friendlyFire: false,
+    teamDamage: 0.5, // friendlyFire = true 时队友承受的伤害比例（击杀仍不计入投掷者）
+  };
+
   /** 金币：击杀 / 爆头击杀 / 胜负结算 / 生存波次，start 为新存档初始金币 */
   // P0-17：原 start=999999 让解锁经济完全空转。新档给 2000，够首局买一把中档枪。
   FPS.ECONOMY = { start: 2000, kill: 15, headshot: 5, win: 100, draw: 50, lose: 40, wave: 20 };
@@ -615,16 +740,18 @@
 
   /** 各模式的专属参数 */
   FPS.MODE_RULES = {
-    respawn: {},
-    combat: {},
-    ffa: {},
+    respawn: { throwables: true },
+    combat: { throwables: true },
+    ffa: { throwables: true },
     survival: {
+      throwables: true,
       firstWave: 3, // 首波敌人数量
       perWave: 1, // 每波递增数量
       maxWave: 8, // 同屏敌人上限
       breakTime: 4, // 波次之间的休整时间
     },
     bomb: {
+      throwables: true,
       roundTime: 100, // 单回合时间（秒）
       bombTime: 40, // C4 引爆倒计时
       plantTime: 3, // 玩家安放 C4 所需时间
@@ -634,9 +761,10 @@
       siteRadius: 3.2, // 安放点半径
       autoPlantDelay: 6, // 玩家阵亡后队友代为安放的延迟
     },
-    infection_classic: Object.assign({}, FPS.INFECTION_RULES, { initialInfected: 1 }),
-    infection: Object.assign({}, FPS.INFECTION_RULES, { initialInfected: 1 }),
+    infection_classic: Object.assign({}, FPS.INFECTION_RULES, { initialInfected: 1, throwables: true }),
+    infection: Object.assign({}, FPS.INFECTION_RULES, { initialInfected: 1, throwables: true }),
     infection_defense: Object.assign({}, FPS.INFECTION_RULES, {
+      throwables: true,
       firstWave: 3,
       perWave: 1,
       maxWave: 8,

@@ -34,6 +34,7 @@
     return {
       coins: FPS.ECONOMY.start,
       owned: owned,
+      nades: [], // 已解锁的投掷物种类（白名单由 sanitize 校正）
       bags: [{ name: '方案 1', primary: firstOwned(owned, 'primary'), secondary: null, melee: firstOwned(owned, 'melee') }],
       active: 0,
       stats: { matches: 0, wins: 0, kills: 0 },
@@ -61,6 +62,14 @@
     if (Array.isArray(raw.owned)) {
       raw.owned.forEach((id) => {
         if (FPS.WEAPONS[id] && d.owned.indexOf(id) < 0) d.owned.push(id);
+      });
+    }
+    // 已解锁的投掷物：只保留白名单里的合法 id
+    // 用 hasOwnProperty 判断，避免 '__proto__' / 'constructor' 这类原型链上的键被当成合法 id 混进来
+    if (Array.isArray(raw.nades)) {
+      raw.nades.forEach((id) => {
+        if (typeof id === 'string' && Object.prototype.hasOwnProperty.call(FPS.THROWABLES, id) &&
+            d.nades.indexOf(id) < 0) d.nades.push(id);
       });
     }
     const list = Array.isArray(raw.bags) ? raw.bags : migrateLegacyBag(raw.bag, d.owned);
@@ -145,6 +154,22 @@
     if (!w || d.owned.indexOf(id) >= 0 || d.coins < w.price) return false;
     d.coins -= w.price;
     d.owned.push(id);
+    save();
+    return true;
+  };
+
+  /* ---------- 投掷物（独立于武器槽位） ---------- */
+  /** 已解锁的投掷物种类列表（副本） */
+  S.nades = () => load().nades.slice();
+  /** 是否已解锁某个投掷物 */
+  S.ownsNade = (id) => load().nades.indexOf(id) >= 0;
+  /** 购买并永久解锁投掷物；金币不足或已拥有时返回 false */
+  S.buyNade = (id) => {
+    const d = load();
+    const t = FPS.THROWABLES[id];
+    if (!t || d.nades.indexOf(id) >= 0 || d.coins < t.price) return false;
+    d.coins -= t.price;
+    d.nades.push(id);
     save();
     return true;
   };

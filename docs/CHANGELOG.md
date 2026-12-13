@@ -15,6 +15,29 @@
 
 ## [未发布]
 
+### 变更
+- [变更] 第一人称改为 **CF/CSGO 风格 viewmodel（默认启用）**：把枪沿 +Z 朝相机拉近到 z=-0.38、scale=0.52，木枪托落到相机近裁剪面后方自动消失（真实 FPS 中枪托顶肩、位于相机后方），画面只剩机匣/护木/枪管/弹匣、无手臂；`?vm=classic` 回退到旧的「迷彩手臂+完整枪」观感，可调参数 `s/fov/x/y/z/ry/arm`。`src/weapons.js`（P1-102）
+- [变更] GLB 角色与队伍色装备层改为**默认启用**：`?actor=proc`（或 `0`/`off`）关闭角色、`?ggear=0` 关闭装备层；模板加载失败仍自动回退程序化角色（P1-102）
+- [新增] 第一人称真手臂实验方案（默认关闭，`?vmarms=1` 开启）：`src/actorGLB.js` 按骨骼权重从同一具 GLB 士兵抽取手部网格，共享骨架与持枪 IK，VM 枪组与角色 gun-local 坐标系对齐；`src/weapons.js` 在真手臂可用时不再叠加程序化手臂。当前观感仍未达标，保留为可切换实验，不替代现有 `gfx.js` 升级版程序化手臂（P1-102）
+- [新增] 真 GLB 角色三处观感优化（P1-102）：
+  - [新增] 装备覆盖层增加背部识别件（后背同色识别板 + 两条竖束带，10 件 360 顶点 120 面），正反面都能区分队伍；`shots/glb-gear-back-check.html` 前后对照页
+  - [新增] 持枪 IK：`src/actorGLB.js` 在每帧 `mixer.update()` 后用两关节解析 IK 覆盖左右臂骨骼（右上臂/右前臂、左上臂/左前臂），手目标点挂在枪组的握把/护木上；腿照常走/跑、双手贴枪不再悬浮或甩臂，`?hold=0` 可关；`shots/glb-hold-check.html`（4 视角）+ `shots/glb-hold-motion-check.html`（走/跑双手跟枪，手-枪距离 0.0000）
+  - [变更] 第一人称手臂升级为与第三人称特战兵同款：`src/gfx.js` `buildArms()` 改用迷彩袖 + 皮革战术手套 + 硬塑护指，腕带改低饱和哑光避免强光下发亮（原纯蓝袖管移除）；手掌关键坐标不变，枪械握持不受影响
+- [新增] `src/actorGLB.js`：与 `CharacterModel` 同接口的真 GLB 骨骼动画角色（`?actor=glb` 开关、模板失败自动回退），`src/ai.js:17` 改条件构造、`index.html` 加一行脚本；新增 `shots/glb-actor-perf.html`（10 角色渲染层压测）与 `shots/glb-actor-integration-check.html`（真实游戏页开关检查）（P1-102）
+- [新增] 队伍主体色机制：`src/actorGLB.js` 按 `JOINTS_0` 主导骨骼分区生成顶点色与迷彩贴图相乘，4 个可切换方案（`?gteam=`）、同队共享 geometry、不增 draw call；新增 `?gtex=1` 第二套机制（保留迷彩明度斑块、整体重做蓝灰/红棕配色贴图）；`shots/glb-team-color.html` 五方案对照页（P1-102）
+- [新增] 队伍色第三套机制「装备覆盖层」（`?ggear=1`，默认关闭可回退）：`src/actorGLB.js` 把 7 个纯队伍色识别件（胸前板/双肩带/双臂章/双盔侧贴片，252 顶点 84 面）烘成带 `skinIndex/skinWeight` 的独立 `SkinnedMesh`，共享骨架随动画变形、每角色仅 +2 draw call（含阴影 pass）；挂点依据 `shots/glb-bone-probe.html` 实测骨骼坐标，对照页 `shots/glb-team-gear.html`（`?zoom=1` 近景）。10 角色压测 76→96 calls、5,980,152→5,981,832 tris，尺度契约不变（P1-102）
+- [修复] 同步 XHR 在 document 上下文不能设 `responseType`，改 `x-user-defined` MIME + `responseText` 逐字节还原；压测页 `applyBoneTransform` 结果不再重复乘 `matrixWorld`（attached 模式已由 `bindMatrixInverse` 抵消，否则误判模型仅 1.8cm 并错误放大 100×）（P1-102）
+- [变更] 第三人称角色材质分层：布料启用 `aoMap`（复用 `G.fabric()` 的 ORM R 通道），作战服/裤子/背心/织带/皮革手套/皮靴/硬塑护具/喷漆盔壳/护目镜/金属/皮肤各自独立的粗糙度与法线强度；弹匣袋与肩甲加入投影白名单（P1-98）
+- [变更] 新增 `shots/character-preview.html`：改造前/后左右对照的独立预览页（不入游戏包，仅供验收）
+- [新增] `src/glb.js` 支持 glTF 骨骼与动画：`JOINTS_0`/`WEIGHTS_0` → `skinIndex`/`skinWeight`、`json.skins` → Bone 层级 + `Skeleton` + `inverseBindMatrices`、带 skin 的图元改 `SkinnedMesh` 并 `bind()`、`json.animations` → `AnimationClip`；补 `GL.cloneSkinned()` 重绑定克隆（vendor UMD 不含 SkeletonUtils）。静态枪模行为不变（P1-102）
+- [新增] `shots/glb-skin-check.html` 与合成测试 GLB `shots/tmp/skin-test.glb`：无头 Chrome 自检骨骼/动画/base64 内嵌路径/重绑定克隆/静态枪模回归，全部通过（P1-102）
+- [修复] `src/glb.js` 节点名按 `THREE.PropertyBinding.sanitizeNodeName` 净化：Mixamo 骨骼名含 `:`（如 `mixamorig:Hips`）会让 `AnimationClip` 轨道绑不到骨骼、动画静默不动，真实 GLB 自检才暴露出来（P1-102）
+- [新增] `shots/soldier-check.html` + `shots/tmp/soldier.glb`：用真实免费 GLB（three.js Soldier，2 skin / 49 骨 / 4 动画 / 贴图内嵌）自检解析与动画驱动，数据层全部通过（P1-102）
+- [修复] `src/glb.js` 的 `bind()` 改用单位阵（核对官方 `GLTFLoader.js` 后确认）：原来传 `mesh.matrixWorld` 会让蒙皮顶点被重复变换、画面拉成黑色细条；修复后真实 GLB 可正常渲染出带贴图的士兵（P1-102）
+- [新增] `shots/model-gallery.html`：免费直链 GLB 的可切换预览页（切换模型/动画、拖拽旋转、滚轮缩放、线框开关），全部由 `src/glb.js` 加载渲染；先补下 6 个模型到 `shots/tmp/models/`（Xbot / Michelle / RobotExpressive / CesiumMan / RiggedFigure / BrainStem），逐个用无头 Chrome 截图核实画面完整。仅作加载器验证与选型对照，不入游戏包（P1-102）
+- [新增] 找到并直接下载 4 个 **CC0 写实特战队/士兵** 候选到 `shots/tmp/models/`：`mint.gg` 的 Special Forces Soldier（19,148 tris / 1.83MB / 静态）、Soldier in Camouflage Uniform、SWAT Police Officer，以及 `grab3d.com` 的 **soldier-rigged**（13.57MB / 278,969 tris / 24 骨 / run+walk 两段动画 / 3 贴图内嵌 / 1.8m）——后者是首个「写实 + 会动 + 我能直下 + 许可干净」四者齐备的资产，已用 `LICENSE.txt` / `manifest.json` 核实 CC0 1.0 与 AI-assisted 披露，并在预览页验证蒙皮与 walk 动画正常（P1-102）
+- [新增] 首次「有参照 + 高精细」3D 生成：用 mint.gg CC0 特战队正面 PNG 作参照图，20 万面 + PBR 生成 `shots/tmp/generated/generated_sf.glb`（27MB / 3 贴图内嵌 / 静态无骨骼 / Z-up 导出）与 `generated_model_20261212_0030_viewer.html` 查看页；观感为四眼夜视仪 + 露嘴面罩 + 战术背心的写实特战兵，质量明显优于此前候选，但体积/面数远超 10 Bot 预算，仅作高精度原型与外观参照（P1-102）
+
 ### 修复
 - [修复] 跳蹲偶尔瞬移出地图并掉下去：`physics.js` 水平重叠推出改为选最近面（原来按移动方向会跨越薄围墙）；`player.js` 每帧把玩家 XZ 限制在 `map.bounds` 内（P1-103）
 - [修复] Esc 没有退出游戏菜单：暂停遮罩改为带「继续战斗 / 选项 / 退出到主菜单」的菜单；Esc 与指针锁变化统一进入 pause()，选项面板关闭后回到暂停菜单（P1-104）

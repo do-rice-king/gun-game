@@ -75,6 +75,11 @@
       position: absolute; inset: 0; opacity: 0;
       background: radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 52%, rgba(210, 10, 10, .58) 100%);
     }
+    /* 闪光弹致盲：全屏白，随时间衰减 */
+    #flashOverlay {
+      position: absolute; inset: 0; opacity: 0; z-index: 20;
+      background: #fff; pointer-events: none;
+    }
     #invuln {
       position: absolute; inset: 0; opacity: 0; transition: opacity .18s;
       box-shadow: inset 0 0 110px rgba(80, 160, 255, .5);
@@ -160,6 +165,11 @@
     #ammoMag.empty { color: #ff6b5c; }
     #ammoReserve { margin-left: 6px; font-size: 20px; opacity: .75; }
     #bags { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+    #nadeRow {
+      margin-top: 6px; font-size: 12px; letter-spacing: 1px; color: #ffd166;
+      text-align: right; opacity: .9;
+    }
+    #nadeRow.empty { color: #ff6b5c; opacity: .75; }
     .bag {
       padding: 3px 8px; font-size: 12px; opacity: .6;
       background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .18); border-radius: 3px;
@@ -192,6 +202,36 @@
       75% { opacity: 1; }
       100% { opacity: 0; }
     }
+
+    /* ---------- 连杀播报（独立于 #banner，计时互不影响） ---------- */
+    #streakBanner {
+      position: absolute; left: 50%; top: 38%; transform: translateX(-50%); opacity: 0;
+      white-space: nowrap; pointer-events: none; text-align: center;
+    }
+    #streakBanner .sText {
+      display: block; font-weight: 800; letter-spacing: 8px; line-height: 1.15;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, .75), 0 0 18px currentColor;
+    }
+    #streakBanner .sHead {
+      display: block; margin-top: 6px; font-size: 17px; font-weight: 700; letter-spacing: 4px;
+      color: #ffd166; text-shadow: 0 2px 8px rgba(0, 0, 0, .8);
+    }
+    #streakBanner.show { animation: streakIn 1.6s ease-out forwards; }
+    @keyframes streakIn {
+      0% { opacity: 0; transform: translateX(-50%) scale(1.45); }
+      10% { opacity: 1; transform: translateX(-50%) scale(1); }
+      72% { opacity: 1; }
+      100% { opacity: 0; transform: translateX(-50%) scale(1.02); }
+    }
+
+    /* 击杀信息栏：爆头金色标记 + 连杀角标 */
+    .feed em.head { color: #ffd166; font-weight: 700; opacity: 1; text-shadow: 0 0 6px rgba(255, 209, 102, .55); }
+    .feed .sbadge {
+      display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px;
+      font-size: 11px; font-style: normal; font-weight: 700; letter-spacing: 0;
+    }
+    .feed .sbadge.sb { background: rgba(255, 255, 255, .12); color: rgba(230, 238, 246, .75); }
+    .feed .sbadge.sp { background: rgba(255, 209, 102, .28); color: #ffd166; }
 
     /* ---------- 局内选包（B 键） ---------- */
     #loadout {
@@ -480,6 +520,7 @@
 
   <!-- 战斗 HUD -->
   <div id="hud" class="hidden">
+    <div id="flashOverlay"></div>
     <div id="scorebar">
       <div class="team blue"><span class="tname" id="nameBlue">蓝队</span><span class="num" id="scoreBlue">0</span></div>
       <div class="mid"><div id="matchTarget">对局</div><div id="matchTimer">05:00</div></div>
@@ -496,6 +537,7 @@
     <div id="floaters"></div>
     <div id="killPopup"></div>
     <div id="banner"></div>
+    <div id="streakBanner"></div>
     <div id="respawn" class="hidden"></div>
     <div id="prompt"></div>
     <div id="healthBox">
@@ -506,6 +548,7 @@
     <div id="weaponBox">
       <div id="weaponName">AK-47</div>
       <div><span id="ammoMag">30</span><span id="ammoReserve">/ 90</span></div>
+      <div id="nadeRow" class="hidden"></div>
       <div id="bags"></div>
     </div>
     <div id="loadout" class="hidden">
@@ -793,11 +836,13 @@
   <script src="src/physics.js"></script>
   <script src="src/effects.js"></script>
   <script src="src/actor.js"></script>
+  <script src="src/actorGLB.js"></script>
   <script src="src/weapons.js"></script>
   <script src="src/player.js"></script>
   <script src="src/ai.js"></script>
   <script src="src/hud.js"></script>
   <script src="src/armory.js"></script>
+  <script src="src/throwables.js"></script>
   <script src="src/game.js"></script>
 </body>
 </html>

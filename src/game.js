@@ -32,6 +32,8 @@
   let armoryFilter = 'all';
   let armorySearch = '';
   let armorySelected = null;
+  /** 军械库里当前选中的投掷物（null = 当前选中的是武器） */
+  let armoryNade = null;
   /** 局内选包：面板是否打开、本次出生是否已开火 */
   let loadoutOpen = false;
   let attacked = false;
@@ -99,6 +101,14 @@
   G.waveKills = 0;
   G.waveTarget = 0;
 
+  /* ---------- 投掷物 ---------- */
+  /** 玩家当前投掷物：{ type: 种类 id, count: 剩余数量 } */
+  G.nade = { type: null, count: 0 };
+  /** 玩家已解锁的投掷物种类 */
+  G.nadeUnlocked = [];
+  /** 当前模式是否允许投掷物（感染体形态一律不可用） */
+  G.nadeAllowed = true;
+
   /* ---------- 帧率监控与自动降档 ---------- */
   const AUTO_FPS_MIN = 40;
   let fpsFrames = 0;
@@ -124,6 +134,8 @@
       infectionPlayer: id === 'infection',
       infectionDefense: id === 'infection_defense',
       rules: FPS.MODE_RULES[id] || {},
+      // 投掷物开关：默认允许，模式可用 MODE_RULES[id].throwables = false 关闭
+      throwables: (FPS.MODE_RULES[id] || {}).throwables !== false,
     };
   }
   /** 两人之间是否互为敌人 */
@@ -423,6 +435,7 @@
 
     E.init(scene);
     G.weapons = new FPS.Weapons(G);
+    FPS.Throwables.init(G);
     loadMap(cfg.map);
     FPS.HUD.init(G);
     G.player = new FPS.Player(G);
@@ -604,7 +617,8 @@
     if (FPS.ArmoryPreview) {
       FPS.ArmoryPreview.init($('previewCanvas'));
       FPS.ArmoryPreview.setActive(true);
-      FPS.ArmoryPreview.show(armorySelected || FPS.WEAPON_ORDER[0]);
+      // 投掷物没有枪模预览：选中投掷物时保留上一把武器的模型
+      FPS.ArmoryPreview.show(armoryNade ? armorySelected || FPS.WEAPON_ORDER[0] : armorySelected || FPS.WEAPON_ORDER[0]);
     }
   }
 
@@ -672,6 +686,61 @@
     );
   }
 
+  /** 投掷物卡：与武器卡并列展示，点击选中进详情面板，按钮解锁 */
+  function nadeCard(id, coins) {
+    const t = FPS.THROWABLES[id];
+    const owned = FPS.Store.ownsNade(id);
+    const btn = owned
+      ? '<button class="mini on" data-act="nade-owned" data-id="' + id + '">已解锁</button>'
+      : '<button class="mini buy" data-act="nade-buy" data-id="' + id + '"' + (coins < t.price ? ' disabled' : '') + '>' +
+        t.price + ' 金币解锁</button>';
+    const stats = t.flash
+      ? statBar('致盲时长', t.maxBlind, 3) + statBar('有效半径', t.blastRadius, 12) + statBar('引信', t.fuse, 5)
+      : t.smoke
+      ? statBar('持续时间', FPS.SMOKE.cloudDuration, 20) + statBar('烟云半径', t.blastRadius, 10) + statBar('引信', t.fuse, 5)
+      : statBar('爆炸伤害', t.blastDamage, 150) + statBar('爆炸半径', t.blastRadius, 10) + statBar('引信', t.fuse, 5);
+    return (
+      '<div class="wcard' + (owned ? ' owned' : ' locked') + (id === armoryNade ? ' selected' : '') +
+      '" data-act="nade-select" data-id="' + id + '">' +
+      '<div class="wname">' + esc(t.name) + '<span class="badge">' + esc(t.cls) + '</span>' +
+      '<span class="price' + (owned ? ' owned' : '') + '">' + (owned ? '已解锁' : '¥' + t.price) + '</span></div>' +
+      '<div class="wstats">' + stats + '</div>' +
+      '<div class="wbuy">' + btn + '</div></div>'
+    );
+  }
+
+  /** 投掷物详情面板（无 3D 预览，用数值说明代替） */
+  function renderNadePanel(id) {
+    const t = FPS.THROWABLES[id];
+    if (!t) return;
+    const owned = FPS.Store.ownsNade(id);
+    const coins = FPS.Store.coins();
+    const cell = (k, v) => '<div><span class="k">' + k + '</span><span class="v">' + v + '</span></div>';
+    const btn = owned
+      ? '<div class="detail-action"><button class="mini on" disabled>已解锁 · 每局携带 ' + t.count + ' 个</button></div>'
+      : '<div class="detail-action"><button class="mini buy" data-act="nade-buy" data-id="' + id + '"' +
+        (coins < t.price ? ' disabled' : '') + '>' + t.price + ' 金币解锁</button></div>';
+    $('previewInfo').innerHTML =
+      '<div class="detail-name">' + esc(t.name) + '</div>' +
+      '<div class="detail-class">' + esc(t.cls) + ' · 局内用 G 键投掷，4 键切换种类</div>' +
+      '<div class="detail-desc">' + (t.flash
+        ? '落地后引信 ' + t.fuse + ' 秒爆开强光，正对爆炸点最多致盲 ' + t.maxBlind +
+          ' 秒，有效半径 ' + t.blastRadius + ' 米。不造成伤害，只让视野短暂失效。'
+        : t.smoke
+        ? '落地后引信 ' + t.fuse + ' 秒爆开一团烟雾，持续 ' + FPS.SMOKE.cloudDuration +
+          ' 秒，半径 ' + t.blastRadius + ' 米。不造成伤害，但 Bot 看不见穿烟的你。'
+        : '抛物线飞行，落地后引信 ' + t.fuse + ' 秒爆炸，爆炸半径 ' + t.blastRadius +
+          ' 米。伤害随距离线性衰减，被墙遮挡时大幅削弱。') + '</div>' +
+      '<div class="detail-stats">' + (t.flash
+        ? cell('致盲时长', t.maxBlind + ' s') + cell('有效半径', t.blastRadius + ' m') +
+          cell('引信', t.fuse + ' s') + cell('每局携带', t.count + ' 个')
+        : t.smoke
+        ? cell('持续时间', FPS.SMOKE.cloudDuration + ' s') + cell('烟云半径', t.blastRadius + ' m') +
+          cell('引信', t.fuse + ' s') + cell('每局携带', t.count + ' 个')
+        : cell('爆炸伤害', t.blastDamage) + cell('爆炸半径', t.blastRadius + ' m') +
+          cell('引信', t.fuse + ' s') + cell('每局携带', t.count + ' 个')) + '</div>' + btn;
+  }
+
   /** 右侧详情：3D 预览下方的完整数值与操作 */
   function renderPreviewPanel(bag, coins) {
     const id = armorySelected;
@@ -710,13 +779,29 @@
       const cls = FPS.WEAPONS[id].cls;
       if (classes.indexOf(cls) < 0) classes.push(cls);
     });
-    $('shopTabs').innerHTML = ['all'].concat(classes)
+    // 投掷物独立成一个分类（不进武器槽位）
+    const tabs = ['all'].concat(classes).concat(['投掷物']);
+    $('shopTabs').innerHTML = tabs
       .map((c) => '<button class="shop-tab' + (c === armoryFilter ? ' active' : '') +
         '" data-act="filter" data-filter="' + esc(c) + '">' + (c === 'all' ? '全部' : esc(c)) + '</button>')
       .join('');
   }
 
   function renderShopList() {
+    // 投掷物分类：单独渲染，不混入武器网格
+    if (armoryFilter === '投掷物') {
+      const coins = FPS.Store.coins();
+      const q = armorySearch.trim().toLowerCase();
+      const ids = FPS.THROWABLE_ORDER.filter((id) => {
+        const t = FPS.THROWABLES[id];
+        if (!q) return true;
+        return (t.name + ' ' + t.cls + ' ' + id).toLowerCase().indexOf(q) >= 0;
+      });
+      $('armoryList').innerHTML = ids.length
+        ? ids.map((id) => nadeCard(id, coins)).join('')
+        : '<div class="shop-empty">没有匹配的投掷物</div>';
+      return;
+    }
     const bag = FPS.Store.bag();
     const coins = FPS.Store.coins();
     const q = armorySearch.trim().toLowerCase();
@@ -754,7 +839,8 @@
     renderShopTabs();
     $('shopSearch').value = armorySearch;
     renderShopList();
-    renderPreviewPanel(bag, coins);
+    if (armoryNade) renderNadePanel(armoryNade);
+    else renderPreviewPanel(bag, coins);
     updateCoins();
   }
 
@@ -914,10 +1000,30 @@
       if (kind === 'select') {
         if (armorySelected === id) return;
         armorySelected = id;
+        armoryNade = null;
         FPS.Audio.play('ui', 0.8);
         renderShopList();
         renderPreviewPanel(FPS.Store.bag(), FPS.Store.coins());
         if (FPS.ArmoryPreview) FPS.ArmoryPreview.show(id);
+        return;
+      }
+      if (kind === 'nade-select') {
+        if (armoryNade === id) return;
+        armoryNade = id;
+        FPS.Audio.play('ui', 0.8);
+        renderShopList();
+        renderNadePanel(id);
+        return;
+      }
+      if (kind === 'nade-buy') {
+        const ok = FPS.Store.buyNade(id);
+        FPS.Audio.play(ok ? 'buy' : 'deny', 0.8);
+        renderArmory();
+        renderNadePanel(id);
+        return;
+      }
+      if (kind === 'nade-owned') {
+        FPS.Audio.play('ui', 0.8);
         return;
       }
       const active = FPS.Store.active();
@@ -1188,6 +1294,12 @@
           break;
         case 'KeyQ':
           G.weapons.requestPrev();
+          break;
+        case 'KeyG':
+          if (!e.repeat) G.throwNade();
+          break;
+        case 'Digit4':
+          if (!e.repeat) G.cycleNade();
           break;
         case 'Space':
           input.jump = true; // 锁存，保证快速点按也不会漏跳
@@ -1461,6 +1573,11 @@
     c.alive = true;
     // P0-20：感染者复活不再拿 2 秒出生保护，否则近战压制形同虚设、形成无限拉锯
     c.spawnProtect = c.infected ? 0 : R.spawnProtect;
+    // 出生即连杀归零（开局 / 回合重置 / 重生都走这里）
+    c.streak = 0;
+    c.streakT = -99;
+    // 出生即解除闪光弹致盲
+    c.blind = 0;
     if (c.isPlayer) {
       // 本次出生重新解锁背包；感染模式准备期结束后重生也不再解锁
       if (!(MODE.infection && G.infectionStarted)) attacked = false;
@@ -1469,6 +1586,9 @@
       c.onGround = true;
       c.dip = 0;
       c.dipVel = 0;
+      // 重生补满投掷物数量（与子弹按槽位补满同理）
+      if (G.nade.type) G.nade.count = FPS.THROWABLES[G.nade.type].count;
+      FPS.HUD.nadeRow();
       FPS.Audio.play('spawn', 0.8);
     } else {
       c.onSpawn();
@@ -1539,6 +1659,9 @@
     G.fov = P.fov;
     G.fovPunch = 0;
     for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i], null, 'init');
+    // 投掷物：按商店解锁与模式刷新可用种类与数量
+    G.resetNades();
+    FPS.Throwables.reset();
 
     // 生存模式：波次状态
     if (MODE.waves) {
@@ -1688,6 +1811,7 @@
     victim.deaths++;
     if (victim.isPlayer) {
       G.weapons.setInfected(true);
+      FPS.HUD.nadeRow(); // 感染体形态不能投掷：隐藏投掷物行
     } else {
       victim.setInfected(true);
       victim.model.revive();
@@ -1934,6 +2058,9 @@
     B.postsSite = '';
     pickRoundSite();
     for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
+    // 回合重置：清空场上的手雷并补满玩家携带数量（回合规则本身不变）
+    FPS.Throwables.reset();
+    G.resetNades();
     for (let i = 0; i < G.bots.length; i++) {
       G.bots[i].bombTask = null;
       G.bots[i].taskProgress = 0;
@@ -2469,6 +2596,13 @@
         if (!c.alive || !G.hostile(c, shooter)) continue;
         const ah = FPS.Physics.rayHitActor(ox, oy, oz, dx, dy, dz, segEnd, c.pos, c.isPlayer ? c.crouch : 0);
         if (ah && ah.t < segT) {
+          // 玩家的子弹若被烟云挡住则不命中角色（口径开关，默认关闭：只对 Bot 生效）
+          if (shooter.isPlayer && FPS.SMOKE.blocksPlayerVision) {
+            const sx = ox + dx * ah.t;
+            const sy = oy + dy * ah.t;
+            const sz = oz + dz * ah.t;
+            if (FPS.Effects.smokeBlocksLine(ox, oy, oz, sx, sy, sz)) continue;
+          }
           segT = ah.t;
           segVictim = c;
           segZone = ah.zone;
@@ -2512,7 +2646,7 @@
     E.tracer(_m.x, _m.y, _m.z, px, py, pz, def.tracerColor);
   };
 
-  G.damage = function (victim, attacker, amount, zone, px, py, pz, dx, dy, dz) {
+  G.damage = function (victim, attacker, amount, zone, px, py, pz, dx, dy, dz, weaponName) {
     if (!victim.alive || victim.spawnProtect > 0) return;
     if (MODE.infection && G.prepLeft > 0) return;
     const head = zone === 'head';
@@ -2526,29 +2660,201 @@
     }
     if (victim.isPlayer) victim.onDamaged(amount, attacker.pos.x, attacker.pos.z);
     else victim.onDamaged(attacker, amount);
-    if (victim.health <= 0) G.kill(victim, attacker, head);
+    if (victim.health <= 0) G.kill(victim, attacker, head, weaponName);
   };
 
-  G.kill = function (victim, attacker, head) {
+  G.kill = function (victim, attacker, head, weaponName) {
+    const BC = FPS.BROADCAST;
     victim.health = 0;
     victim.alive = false;
     victim.deaths++;
     victim.respawnTimer = MODE.respawn ? (victim.infected ? FPS.INFECTION_RULES.infectedRespawn : cfg.respawnDelay) : Infinity;
     victim.killedBy = attacker.name;
-    attacker.kills++;
+    // 自伤（自己炸自己）不记击杀、不记队伍分
+    const selfKill = victim === attacker;
+    if (!selfKill) {
+      attacker.kills++;
+      // 连杀计数：窗口内连续击杀累加，超时归零；被击杀者自己的连杀清零
+      if (G.time - attacker.streakT > BC.window) attacker.streak = 0;
+      attacker.streak++;
+      attacker.streakT = G.time;
+    }
+    victim.streak = 0;
     if (head && attacker.isPlayer) G.headshots++;
     // 个人竞技不记队伍比分，改用个人击杀数排名
-    if (!MODE.ffa) G.score[attacker.team]++;
+    if (!MODE.ffa && !selfKill) G.score[attacker.team]++;
     if (victim.infected && MODE.infectionDefense) G.waveKills++;
     if (victim.model) victim.model.die();
-    FPS.HUD.killFeed(attacker.name, victim.name, attacker.weapon.name, head, attacker.team, victim.team);
+    FPS.HUD.killFeed(attacker.name, victim.name, weaponName || attacker.weapon.name, head, attacker.team, victim.team);
+    // 连杀播报：玩家弹中央大字；Bot 不弹中央播报，只在击杀栏留一个角标
+    const tier = FPS.broadcastTier(attacker.streak);
     if (attacker.isPlayer) {
       FPS.Audio.play('kill', 0.9);
       FPS.HUD.killPopup(victim.name, head);
-    } else if (!victim.isPlayer) {
-      FPS.Audio.playAt('death', victim.pos.x, victim.pos.y + 1, victim.pos.z, 0.9);
+      FPS.HUD.markFeedStreak(attacker.streak, BC.playerFeed);
+      if (tier) {
+        FPS.HUD.streak(tier, head);
+        FPS.Audio.play(tier.sound, tier.vol);
+      }
+    } else {
+      if (!victim.isPlayer) FPS.Audio.playAt('death', victim.pos.x, victim.pos.y + 1, victim.pos.z, 0.9);
+      FPS.HUD.markFeedStreak(attacker.streak, BC.botFeed);
     }
     // 注意：不再以击杀数提前结束对局，统一由时间（或模式专属条件）判定
+  };
+
+  /* ---------- 投掷物爆炸：范围伤害与击杀归属 ----------
+   * 由 FPS.Throwables 在引信到点时调用（throwables.js 通过 game.explodeNade 回调）。
+   * 伤害走既有的 G.damage / G.kill 通道，因此继承出生保护、难度倍率、连杀计数等全部规则。
+   * 队友伤害：FPS.NADE.friendlyFire 默认 false → 队友伤害为 0；true → 按 teamDamage 折算，
+   *           且队友死亡不计入投掷者的击杀与队伍分（避免自伤刷分与队友误伤惩罚）。
+   */
+  G.explodeNade = function (x, y, z, owner, def) {
+    if (!owner) return;
+    // 闪光弹：不走范围伤害，改走强光 + 致盲分支
+    if (def.flash) { G.flashBang(x, y, z, owner, def); return; }
+    // 烟雾弹：不走范围伤害，改走烟云分支（表现由 throwables 调 effects 生成）
+    if (def.smoke) { G.smokeBang(x, y, z, owner, def); return; }
+    const N = FPS.NADE;
+    const r = def.blastRadius;
+    const name = def.name;
+    for (let i = 0; i < G.combatants.length; i++) {
+      const c = G.combatants[i];
+      if (!c.alive) continue;
+      const dx = c.pos.x - x;
+      const dy = c.pos.y + 1.0 - y;
+      const dz = c.pos.z - z;
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d > r) continue;
+      const hostile = G.hostile(c, owner);
+      // 队友：默认不受伤
+      if (!hostile) {
+        if (!N.friendlyFire) continue;
+      }
+      // 线性衰减：中心满伤，边缘为 0
+      let amount = def.blastDamage * (1 - d / r);
+      // 视线被墙挡住 → 伤害打折
+      if (!FPS.Physics.los(x, y, z, c.pos.x, c.pos.y + 1.0, c.pos.z, G.map.colliders)) {
+        amount *= def.wallFactor;
+      }
+      if (!hostile) amount *= N.teamDamage;
+      if (amount <= 0) continue;
+      const len = d > 1e-4 ? d : 1;
+      // 队友死亡不计入投掷者击杀：把 attacker 换成受害者自身（等价于自杀规则）
+      const killer = hostile ? owner : c;
+      G.damage(c, killer, amount, 'body', c.pos.x, c.pos.y + 1.0, c.pos.z, dx / len, dy / len, dz / len, name);
+    }
+  };
+
+  /* ---------- 闪光弹爆炸 ---------- */
+  /**
+   * 闪光弹爆炸：强光表现由 effects 层的 E.flashBang 负责，这里结算致盲。
+   * 致盲时长：侧向有 sideBlind 的基础时长，正对爆点时随距离线性加到 maxBlind。
+   *   dur = sideBlind + (maxBlind - sideBlind) × (1 - d/radius) × facing
+   * facing = 玩家视线与「看向爆点」方向的夹角余弦，背对爆点时为 0。
+   * 本函数不产生任何伤害。
+   */
+  G.flashBang = function (x, y, z, owner, def) {
+    G.flashLast = { x: x, y: y, z: z, def: def, owner: owner };
+    const p = G.player;
+    if (!p || !p.alive) return G.flashLast;
+    // 水平距离与水平朝向：爆点在地面、相机在 1.6 m 高处，
+    // 若按三维向量算，脚边爆炸会被误判成"没正对"，因此一律取水平投影。
+    const dx = p.pos.x - x;
+    const dz = p.pos.z - z;
+    const d = Math.hypot(dx, dz);
+    if (d > def.blastRadius) return G.flashLast;
+    // 朝向：视线方向与「看向爆点」方向的夹角余弦（水平投影）
+    const cam = G.camera;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    let fh = Math.hypot(fwd.x, fwd.z);
+    if (fh < 1e-6) fh = 1;
+    const fx = fwd.x / fh;
+    const fz = fwd.z / fh;
+    const dh = d > 1e-6 ? d : 1;
+    // dx/dz 是「爆点 → 玩家」，看向爆点的方向要取反
+    let facing = (fx * (-dx / dh) + fz * (-dz / dh));
+    if (facing < 0) facing = 0;
+    const near = 1 - d / def.blastRadius;
+    const dur = def.sideBlind + (def.maxBlind - def.sideBlind) * near * facing;
+    if (dur > 0.05) {
+      FPS.HUD.flash(dur);
+      FPS.Audio.play('flash', 1);
+    }
+    // Bot 致盲：范围内全向生效，时长随距离线性从 botBlindMax 降到 botBlindMin
+    for (let i = 0; i < G.bots.length; i++) {
+      const c = G.bots[i];
+      if (!c.alive) continue;
+      const bd = Math.hypot(c.pos.x - x, c.pos.z - z);
+      if (bd > def.blastRadius) continue;
+      const k = 1 - bd / def.blastRadius;
+      const bDur = def.botBlindMin + (def.botBlindMax - def.botBlindMin) * k;
+      c.blind = Math.max(c.blind || 0, bDur);
+    }
+    G.flashLast.playerDur = +dur.toFixed(2);
+    G.flashLast.dist = +d.toFixed(2);
+    return G.flashLast;
+  };
+
+  /* ---------- 烟雾弹爆炸 ---------- */
+  /** 记录爆点；烟云本体由 effects 层生成，本函数不产生任何伤害 */
+  G.smokeBang = function (x, y, z, owner, def) {
+    G.smokeLast = { x: x, y: y, z: z, def: def, owner: owner };
+    return G.smokeLast;
+  };
+
+  /* ---------- 投掷物：局内状态与操作 ---------- */
+  /** 依据商店解锁情况与当前模式，刷新玩家可用投掷物与数量 */
+  G.resetNades = function () {
+    const unlocked = (FPS.Store.nades() || []).filter(
+      (id) => typeof id === 'string' && Object.prototype.hasOwnProperty.call(FPS.THROWABLES, id)
+    );
+    G.nadeUnlocked = unlocked;
+    const allowed = MODE.throwables !== false;
+    G.nadeAllowed = allowed;
+    if (!allowed || !unlocked.length) {
+      G.nade.type = null;
+      G.nade.count = 0;
+    } else {
+      const keep = G.nade.type && unlocked.indexOf(G.nade.type) >= 0 ? G.nade.type : unlocked[0];
+      G.nade.type = keep;
+      G.nade.count = FPS.THROWABLES[keep].count;
+    }
+    FPS.HUD.nadeRow();
+  };
+
+  /** 切换投掷物种类（已解锁的多种之间轮换） */
+  G.cycleNade = function () {
+    const list = G.nadeUnlocked;
+    if (!G.nadeAllowed || list.length < 2) {
+      FPS.Audio.play('deny', 0.7);
+      return;
+    }
+    const i = list.indexOf(G.nade.type);
+    G.nade.type = list[(i + 1) % list.length];
+    FPS.Audio.play('switch', 0.8);
+    FPS.HUD.nadeRow();
+  };
+
+  /** 投掷当前投掷物 */
+  G.throwNade = function () {
+    const p = G.player;
+    if (!G.nadeAllowed || !p || !p.alive || p.infected) {
+      FPS.Audio.play('deny', 0.7);
+      return false;
+    }
+    if (!G.nade.type || G.nade.count <= 0) {
+      FPS.Audio.play('deny', 0.7);
+      return false;
+    }
+    const def = FPS.THROWABLES[G.nade.type];
+    // 从镜头位置沿视线方向出手
+    const cam = G.camera;
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
+    FPS.Throwables.throwNade(G.nade.type, p, cam.position.x, cam.position.y - 0.15, cam.position.z, dir);
+    G.nade.count--;
+    FPS.HUD.nadeRow();
+    return true;
   };
 
   /* ---------- 主循环 ---------- */
@@ -2567,7 +2873,35 @@
       input.firePressed = false;
       input.rmb = false;
     }
+    if (FPS.HUD.isFlashed()) {
+      // 被闪光弹致盲：期间不能开火 / 不能开镜
+      input.fire = false;
+      input.firePressed = false;
+      input.rmb = false;
+    }
     G.weapons.update(dt, input);
+
+    // 投掷物推进（飞行 / 反弹 / 引信 / 爆炸）
+    FPS.Throwables.update(dt);
+
+    // 烟雾口径提示：玩家走进烟云时提示一次（每团烟只提示一次）
+    if (FPS.SMOKE.blocksBotVision || FPS.SMOKE.blocksPlayerVision) {
+      const clouds = FPS.Effects.smokeClouds();
+      for (let i = 0; i < clouds.length; i++) {
+        const c = clouds[i];
+        if (c.hinted) continue;
+        const dd = Math.hypot(p.pos.x - c.x, p.pos.z - c.z);
+        if (dd > c.r * 0.8) continue;
+        c.hinted = true;
+        const txt = FPS.SMOKE.blocksBotVision && FPS.SMOKE.blocksPlayerVision
+          ? '烟雾对双方都遮挡：谁都看不清谁'
+          : FPS.SMOKE.blocksBotVision
+            ? '烟雾能掩护你：Bot 看不见穿烟的你，但你自己也看不清他们'
+            : '烟雾挡不住 Bot 的视线，你只是自己看不清';
+        FPS.HUD.banner(txt, 'good', 3);
+        break;
+      }
+    }
 
     if (MODE.infection && G.prepLeft > 0) {
       G.prepLeft = Math.max(0, G.prepLeft - dt);

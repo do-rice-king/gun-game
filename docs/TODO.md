@@ -153,6 +153,69 @@
 
 ---
 
+## 人物模型专项（观感）
+
+> **来源**：`docs/CHARACTER_MODEL_RESEARCH_2026-12-11.md`（成因与行业方案）、`docs/CHARACTER_ASSET_RESEARCH_2026-12-11.md`（资产选型）。
+> **已确认前提（2026-12-11，23:2x 更新）**：发布终态未定 → 只做「跨终态都不浪费」的改动。原「不扩展 `src/glb.js` 支持 skin/animation」**已由用户拍板推翻**（见 P1-102），加载层现已具备骨骼动画能力。仍然**明确不做**：① 不采购 CC5 / Fab 付费角色资产；② 不引入许可未核实的外部角色模型（German KSK 描述含 "ripped from Call to Arms"，底层权利风险尚未有结论）。
+> **现状定位**：角色是 `src/actor.js` 里 13 个纯色 `MeshStandardMaterial` + 圆柱/球/旋转体拼装，枪械是真实 PBR GLB —— 同屏风格落差是「假」的最大结构性来源（截图 `shots/model-gameplay.jpg` 已证实）。
+
+### P1-98 角色材质收口：AO 数据未启用、粗糙度同质化、小配件不投影  ✅ 已实现（不作为独立验收项）
+- **模块**：`src/actor.js` / `src/gfx.js`
+- **证据**：`cloth()` 只挂 `normalMap` + `roughnessMap`（`actor.js` 的 `cloth` 定义），而 `G.fabric()` 生成的 ORM 贴图 R 通道已烘焙 AO（`gfx.js` 的 `G.fabric`，`o.ao = 0.85 + 0.15 * w`）→ AO 数据存在但从未接 `aoMap`；`visor`（metal 0.95/rough 0.1）、`skin`（0.72）、`boot`（0.82）之间缺「布 / 革 / 硬塑 / 金属」的响应差；投影白名单只有 body/vest/skull/dome/pack + 双腿（`CharacterModel` 末尾 traverse），胸前弹匣袋与肩甲不投影。
+- **影响**：曲面上没有遮蔽关系 → 装备像「贴在身上的色块」；所有布料响应一致 → 塑料感、纸片感。
+- **方案**：① 布料启用 `aoMap`（r187 的 `aoMapUv` 由 `texture.channel` 决定，默认 0 → 复用第一套 UV，**不需要 uv1**）；② 按材质类分层粗糙度与 `normalScale`（作战服 / 织带 / 背心 / 皮革手套 / 皮靴 / 硬塑 / 喷漆盔壳 / 护目镜 / 金属 / 皮肤）；③ 弹匣袋与肩甲加入投影白名单。
+- **验收**：① AO 生效且不报错；② 六类材质在同一光照下响应可辨；③ 配件投影增量后，10 Bot 场景帧时间无可测退化（超预算就把新增投影做画质开关）；④ `shots/character-preview.html` 左右对比可看出差异。
+- **注意**：`aoMap` 与 `roughnessMap` 共用同一张 `fab.orm`，会多一次采样；本改动**不动几何、不动 `CharacterModel` 对外接口、不动命中盒/挂点**。
+- **复核结论（2026-12-11 17:30）**：代码已生效，但**同光照下肉眼差异过小**，用户验收时判定「没区别」——材质层不该单独作为观感改动的验收项，后续并入 P1-99 一起看。另实测：`teamTint` 算出的深藏蓝（`#25385c`）在 ACES + 强太阳下会被整体抬亮并拉高饱和度，渲染出来仍是「亮蓝玩具兵」→ **队伍色不能靠低比例染色来压，必须从大件上撤掉**。
+
+### P1-99 程序化补装备语汇：从「戴头盔的圆筒」到「作战人员」  🔄 进行中（第一版已实现，近景仍不足）
+- **模块**：`src/actor.js` / `src/gfx.js`
+- **证据**：调研确认 `German KSK` 仅 10,943 三角面即可读作战人员 → 「特战队感」来自装备语汇而非面数。现有缺口：头部无夜视仪 / 降噪耳机（有耳机杯）/ 护目镜体积、护膝只有一块方盒、无腿挂枪套、手套是方块、无魔术贴章位。
+- **方案**：按「头部 → 躯干 → 四肢 → 识别」四组补几何件，每角色预算 +2k~4k 面；**队伍色从整件背心 + 整顶头盔收缩到臂章 / 肩带色块**，主色降到军事低饱和（这是敌我识别方案的变更，需与 P2-85 色弱条目一起做）。
+- **已实现（第一版）**：①比例 HIP_Y 0.90 / SHORLDER_X 0.185 / 头顶≈1.75m；②躯干改收腰扩胸旋转体并下延包住腿根；③四肢改带二头肌/大腿/小腿起伏的旋转体，取代等宽圆柱；④三角肌椭球 + 肩甲护片；⑤FAST 高切盔 + 后枕罩、双筒夜视仪、盔带、麦克风、面罩；⑥前腹板、三只不等尺寸弹匣袋、行政包、侧围、背部电台 + 鞭状天线；⑦护膝上下绑带、右腿枪套、靴筒、手套护指片；⑧`G.camo()` 程序化迷彩（suit/pants）；⑨队伍色撤到臂章 + 盔带（vest tint 0.07 / helmet 0.05）。
+- **仍缺（近景明显）**：护甲仍是相交方块、肩/臂是球+锥、枪与手未真正贴合握持。**开销实测：约 31k tris / 角色、draw call ≈137 / 角色（含阴影 pass）→ 10 Bot 约 1370 draw call，必须先做合并或 LOD**。
+- **验收**：剪影辨识（纯黑轮廓下能分出阵营与姿态）+ 10 Bot 面数与 draw call 增量在预算内。
+- **岔路口已拍板（2026-12-11）**：用户选择「授权扩 `glb.js` 上真模型」，不再继续手工打磨方块兵。本段开头「不扩 glb.js」前提作废，加载层工作转入 P1-102；P1-99 程序化重构保留为可回退的过渡实现（不是最终交付）。
+
+### P1-100 命中盒与视觉解耦（hitProfile）  ⏸️ 待做
+- **模块**：`src/actor.js` / `src/physics.js` / `src/game.js`
+- **证据**：`Combatant.chest()` 与 `head()` 硬编码 1.15 / 1.56；`handZ` 握持表在 `guns.js`。改体型或换模型必须同步多处。
+- **方案**：角色自报 `hitProfile`（胸高、头高、头半径），判定方只读 profile；联机时服务端读同一份。
+- **验收**：换任何体型只改 profile 一处；现有命中手感不变。
+- **为什么现在做**：这是唯一在所有终态（Electron / Unity / Unreal）都成立的地基。
+
+### P1-101 角色接口收敛为状态机  ⏸️ 待做
+- **模块**：`src/actor.js` / `src/ai.js` / `src/game.js`
+- **证据**：对外 10 个方法（`setWeapon` / `applyHold` / `flash` / `flinch` / `die` / `revive` / `sync` / `muzzleWorld` / `dispose` / `update`）各自直接改材质与 transform；`flash` 让全身 13 个材质统一 `emissive`，`flinch` 只有躯干 z 滚转。
+- **方案**：收敛为 `setState(idle|walk|aim|fire|hit|reload|die)` + 参数；内部实现可整体替换（程序化 / 骨骼）。
+- **验收**：现有行为不回退；后续换实现只改内部。
+
+### P1-102 GLB 加载器支持骨骼与动画  ✅ 加载层已完成 / 🔄 待接入真模型
+- **模块**：`src/glb.js`（257 → 361 行）、`shots/glb-skin-check.html`、`shots/tmp/skin-test.glb`
+- **已实现**：① `geometry()` 解析 `JOINTS_0`（保持 Uint16/Uint8 整型，不走 `floatArray`/normalize）与 `WEIGHTS_0`；② `NUM` 补 `MAT2/3/4`（`inverseBindMatrices` 是 MAT4，漏了会只读 1 个 float/矩阵 —— 自检抓到并修复）；③ `json.skins` 引用的节点建为 `THREE.Bone`，构建 `Skeleton` + 逆绑定矩阵；④ 带 `skin` 的图元改 `SkinnedMesh` 并 `bind(skeleton, matrixWorld)`；⑤ `json.animations` → `AnimationClip`（LINEAR / STEP，CUBICSPLINE 取 value 段降级为线性）；⑥ `GL.cloneSkinned()` 重绑定克隆（`Object3D.clone(true)` 不会重映射 skeleton.bones，vendor UMD 又不含 `SkeletonUtils`）。`GL.parse` 返回值新增 `skeletons / bones / skinnedMeshes / animations`；枪口推断跳过 `SkinnedMesh`。
+- **自检**：无头 Chrome 跑 `shots/glb-skin-check.html`，用合成 GLB（2 骨 / 48 索引 / 1 段 Wave 旋转动画）验证 ArrayBuffer 与 base64 内嵌两条路径、`AnimationMixer` 驱动、`cloneSkinned` 重绑定，并回归 `assets/models/m4a1.glb` 静态枪模（skinnedMeshes/animations 均为 0、bounds/muzzle/mag 正常）—— **全部通过**，渲染截图 `shots/tmp/glb-skin-check.png` 可见柱体被骨骼弯折。
+- **真实模型自检（2026-12-11 23:5x）**：`shots/soldier-check.html` + `shots/tmp/soldier.glb`（three.js 官方示例 Soldier，经 `cdn.jsdelivr.net` 免费直链下载、2.16MB、无需账号）——解析、49 骨 / 49 IBM、`skinIndex`/`skinWeight`、4 段动画（Idle/Run/TPose/Walk，各 156 轨）、`AnimationMixer` 驱动、`cloneSkinned` 重绑定**全部通过**；期间修掉第二处真实 bug：节点名须 `sanitizeNodeName`（Mixamo 冒号导致轨道绑定失败）。**渲染问题已解决**：黑色碎片根因是 `bind()` 传 `mesh.matrixWorld`，核对官方 `GLTFLoader.js:4378` 后改为 `mesh.bind(skeleton, _identityMatrix)`；纯黑剪影是 dataURI 贴图异步解码，自检页等 `image.complete` 后重绘即出彩色贴图。预览 `shots/tmp/soldier-preview2.png`：沙漠/棕褐作战服、头盔、黑色护膝、战术背心，行走姿态，属**带贴图的半写实科幻士兵**（非纯卡通低多边形）。另 `Box3.setFromObject` 对 SkinnedMesh 估算出 0.02m 尺寸不可靠（模型顶点厘米级、根节点 scale 0.01 + 绕 X -90°），不要用它反推相机。
+- **待办（阻塞在模型文件）**：用户需登录 Sketchfab 下载 `German KSK operator - rigged` 的 glTF 2.0 Binary (.glb) 转码版（贴图内嵌、最低贴图档），放到 `assets/models/`；随后按 `src/guns.js:38` 的范式把 GLB 转 base64 内嵌（或另开通道，`file://` 下不能 fetch），再接入 `CharacterModel`。**替代路线**：上条真实模型已证明「免费直链 + 无需登录 + 加载器可解析」，只是风格为半写实科幻士兵（非写实特战队）、许可来源说法不一，需用户拍板是否采用。
+- **免费模型池（2026-12-12 00:5x 更新）**：`shots/model-gallery.html` 现可切换 **11 个**「我能直接下载、无需账号」的 GLB，全部经本项目 `src/glb.js` 解析、蒙皮、`AnimationMixer` 播放并渲染出画面（无头 Chrome 逐个截图核实，非仅数据层通过）。文件在 `shots/tmp/models/` + `shots/tmp/soldier.glb`。许可分三类：① **CC0 写实特战队/士兵（新找到，许可最干净）**：mint.gg `SF-Soldier`(19,148 tris)、`Camo-Soldier`、`SWAT-Officer` 与 grab3d `SF-Rigged`(**278,969 tris / 24 骨 / run+walk / 13.57MB**，已用随包 `LICENSE.txt`+`manifest.json` 核实 CC0 1.0)；② Khronos 官方 CC BY 4.0：`CesiumMan` / `RiggedFigure`，`BrainStem` 受 Poser Pro EULA clause (g) 限制；③ three.js 示例 `Soldier` / `Xbot` / `Michelle` / `RobotExpressive` 许可说法仍不一致（MIT / Public / License None），**引入游戏前必须先定许可**。
+- **选型结论（重要）**：`grab3d SF-Rigged` 是首个「写实数码迷彩步兵 + 会动 + 我能直接下 + CC0 许可干净」四者齐备的资产，已在预览页验证蒙皮与 `walk` 动画正常（正面、行走姿态、贴图完整）。⚠️ 随包 `LICENSE.txt` 写明 **AI-assisted**（Meshy 图生 3D + Meshy Auto-Rig），**Steam 等要求披露 AI 生成内容的平台需披露**；`manifest.json` 的 `origin.ai_content=true`。另两处待定：`SF-Soldier` 静态无骨骼（19k tris / 1.83MB，观感好但不会动）；`SF-Rigged` 278,969 tris ×10 Bot 与 `AnimationMixer` 开销未实测。
+- **生成路线已试通（2026-12-12 00:3x）**：用 mint.gg CC0 特战队正面 PNG 作参照图，20 万面 + PBR 生成 `shots/tmp/generated/generated_sf.glb`（27MB / 200,000 tris / 3 贴图内嵌 / 静态无骨骼 / Z-up 导出），观感为四眼夜视仪 + 露嘴面罩 + 战术背心的写实特战兵，质量优于此前所有候选；查看页 `generated_model_20261212_0030_viewer.html`。**但未用于游戏**：27MB / 20 万面远超 10 Bot 预算、无骨骼无动画、导出 Z-up 需朝向转换，定位为高精度原型与外观参照。
+- **接入时必须一并处理（未替用户假定）**：模型朝向/单位缩放与现有角色的对齐、`hitProfile` 胸高 1.15 / 头高 1.56 与 `handZ` 握持表重映射、队伍色与敌我识别方案、`AnimationMixer` 10 Bot 同屏开销、CC BY 4.0 署名与 "ripped from Call to Arms" 权利风险结论。
+- **接入原型已落地（2026-12-12 12:2x，可回退）**：新增 `src/actorGLB.js`（`FPS.GLBActor`），实现与 `CharacterModel` **同接口**的骨骼动画角色；`src/ai.js:17` 改为条件构造、`index.html` 加一行 script。仅 `?actor=glb` 且模板就绪时接管，加载/解析失败一律自动回退程序化角色，默认行为不变。模板用同步 XHR 取 `shots/tmp/models/grab3d-soldier-rigged.glb`，`GL.cloneSkinned()` 每 Bot 一份独立骨架（几何/贴图共享、材质逐实例克隆），`AnimationMixer` 驱动 run/walk，静止时把 walk 停在第 0 帧保持站姿（避免回 bind pose）。
+  - 期间修 2 处真实 bug：① document 上下文的**同步 XHR 不允许设 `responseType`**，改 `overrideMimeType('text/plain; charset=x-user-defined')` + `responseText` 逐字节还原 ArrayBuffer；② **attached 模式下 `bindMatrixInverse` 每帧抵消 `mesh.matrixWorld`**，`SkinnedMesh.applyBoneTransform()` 的结果已是世界空间顶点，不能再乘 `matrixWorld`（重复应用根节点 0.01 缩放会误判模型只有 1.8cm、进而错误放大 100×）。这也是 `worldBox`/`Box3.setFromObject` 对蒙皮网格一贯不可靠的根因。
+- **渲染层压测（`shots/glb-actor-perf.html?mode=glb&n=10`，90 帧，含阴影 pass）**：`prim` 基线 **1276 draw calls / 697,572 tris / 23.32 ms/帧**；`glb` **76 draw calls / 5,980,152 tris / 7.03 ms/帧**（帧时间为无头 Chrome 虚拟时间下的相对值，仅同环境对比；calls/tris 为硬指标）。即每角色 127.6→**7.6** calls、69,757→**598,015** tris：draw call 降 94%，三角形涨 8.6 倍。截图 `shots/tmp/perf-glb-final.png` 可见 10 个带数码迷彩贴图的正常身高士兵。
+- **尺度契约已实测**：真实蒙皮世界包围盒 **高 1.777 m / 脚底 y=0.002 / 深 0.460**，与 `hitProfile` 胸高 1.15、头高 1.56 基本吻合 → **`gscale=1` 即正确，无需缩放或高度重映射**；`gscale=100` 截图 `shots/tmp/perf-scale-100.png` 为巨大黑色碎片，已否定。
+- **真实游戏页开关检查（`shots/glb-actor-integration-check.html`）**：`index.html?actor=glb` 无 JS 报错，`GLBActor.info()` = `status:ready / 24 骨 / run(0.63s)+walk(1.00s) / 1 skinnedMesh`，`enabled()=true`，且 `FPS.CharacterModel` 仍在（可回退）。
+- **队伍主体色机制已实现（2026-12-12 12:4x，默认方案待用户选定）**：用户提出「两边队伍人物模型要区分主体色」。项目既有约定见 `src/actor.js:50-57`：`TEAM_COLOR = [0x2f6fd0 蓝, 0xd0412f 红]`、`TEAM_DARK=0x2c3029`，**主体保持军事低饱和，背心/头盔仅 0.07/0.05 极低染色，纯队伍色只留臂章与盔带**。`src/actorGLB.js` 新增 `A.teamGeometry(team, scheme)`：按 `JOINTS_0` 权重最大的骨骼把 171,277 顶点分为 `torso/helmet/upperArm/arm/legs`，生成 `color` attribute 与内嵌迷彩贴图**相乘**染色；每个 `(队伍, 方案)` 只生成一份 geometry、同队 Bot 共享，**不增加 draw call**（压测回归仍 76 calls / 5,980,152 tris / 7.85 ms 相对值）。4 个方案 `none / tint(整模0.18) / accent(臂章0.85·躯干0.22·头盔0.10) / body(躯干上臂0.55·头盔小臂0.35·腿0.18)`，`?gteam=N` 切换，默认 **2 accent**（按既有约定选的建议值，未替用户当结论）。对照页 `shots/glb-team-color.html`、截图 `shots/tmp/team-color-final.png`（四格：左蓝队/右红队）。
+- **队伍色第二套机制（2026-12-12 13:2x，用户反馈「没啥区别啊 有别的方案吗」后新增）**：前 4 个方案本质都是「同一套迷彩乘一层颜色」，差别有限。新增 `A.teamTexture(team)`：从模板内嵌 baseColor 贴图读取像素，**保留明度斑块结构、把色相整体换成蓝(H=0.60)/红橙(H=0.035)、饱和度压到 0.46**，生成 `CanvasTexture` 替换材质 `map` —— 等于两队穿两套不同配色的数码迷彩作战服，而非在原图上染色（乘算会发暗发脏）。`?gtex=1` 启用，与顶点色方案互斥不叠加；贴图异步解码，`Model.update()` 里 lazy 补挂。放大截图 `shots/tmp/team-tex-cell5-final.png`：蓝队深蓝灰数码迷彩、红队红棕数码迷彩，斑块结构完整、一眼可分。**默认仍为 `gteam=2 accent`，是否改用贴图配色待用户拍板**。
+- **队伍色第三套机制：装备覆盖层（2026-12-12 13:4x，用户「ok 开始吧」按推荐方向落地，默认关闭可回退）**：前两套都是「在同一套迷彩上改颜色」，用户两次反馈区分不明显。新增 `A.teamGearGeometry()` / `A.teamGearMaterial(team)`：把 7 个纯队伍色几何件（胸前一板 + 两条短肩带 + 左右臂章 + 左右盔侧贴片）烘成单个非索引 BufferGeometry（`252 顶点 / 84 三角面`），每个顶点带 `skinIndex/skinWeight` 指向 `Spine(11) / LeftArm(13) / RightArm(21) / Head(17)`，用**独立 `SkinnedMesh` 共享本实例骨架并 `bind(skeleton, 单位阵)`** —— 既随骨骼动画变形，整身又只 +1 draw call（含阴影 pass +2）。`?ggear=1` 或 `opts.teamGear` 启用，材质逐实例克隆以便 flash 互不干扰，geometry 全队共享。
+  - 挂点依据来自新增诊断页 `shots/glb-bone-probe.html` 实测：GLB 场景空间下高 1.798m、**正面 +Z**、胸带 y[1.20,1.42] 正面 z≈+0.217、头部 y[1.55,1.80] x±0.122 / z[-0.107,0.170]、24 根骨骼世界坐标；并验证「position 直接用 GLB 世界坐标 + skinWeight=1 时 `applyBoneTransform` 误差 0.0000」（官方 `bind(skeleton, identity)` 下 `bindMatrixInverse` 抵消 `mesh.matrixWorld`）。
+  - 对照页 `shots/glb-team-gear.html`（`?zoom=1` 上半身近景）：左格 accent 顶点色、右格覆盖层，每格左蓝队右红队；截图 `shots/tmp/team-gear-full2.png` / `shots/tmp/team-gear-near2.png`。**近景校准了初版 3 处几何问题**：0.30×0.26 前板盖住枪、0.30 长肩带压肩、y=1.665 水平盔环正好横过眼睛 → 全部小件化并把头盔识别件挪到盔侧。
+  - 验证：再播 20 帧 walk 后胸前板顶点位移 0.0698、左臂章 0.0426（同坐标系比较，证明挂骨骼生效）；10 角色压测 `?mode=glb&n=10&ggear=1` = **96 draw calls / 5,981,832 tris**（基线 76 / 5,980,152），即每角色 +2 calls、+168 tris，尺度契约不变（1.777m）；`index.html?actor=glb&ggear=1` 无 JS 报错。**默认仍是 `gteam=2 accent`，是否把覆盖层设为默认待用户确认**。
+- **仍待校准 / 未替用户假定**：① 枪挂点 `gunY=1.15 / gunZ=0.32` 未与骨骼手部对齐（压测截图中枪械不明显），`handZ` 握持契约对骨骼动画不适用；② 头顶队伍色小球与**未显示文字的名牌**属临时敌我识别方案；③ `file://` 双击下同步 XHR 会失败，正式发布需按 `src/guns.js:38` 范式 base64 内嵌（`src/gunassets.js` 再 +18MB）；④ **未测真实游戏内 10 Bot 帧率**（压测只含渲染层，不含 AI/物理/HUD）；⑤ AI-assisted 披露、CC0 署名落位。
+- **验收**：真模型在预览页能正常蒙皮并播放自带动画；游戏内 10 Bot 帧时间无显著退化；静态枪模不回退。
+
+---
+
 ## 配置合理性专项
 
 > 2026-12-11 用户提出「个人竞技为什么还有几 v 几的选项」，派 3 名 Agent 并行排查（标注层 / UI 层 / 行为层）。三份结果已交叉验证，冲突点（感染 respawnDelay）已由 `G.kill` 与 `infectCombatant` 代码裁定。
@@ -236,7 +299,9 @@ respawn 全项 `on` 准确；combat 的 people/respawn/time 标注与代码一�
 | `src/maps.js` / `src/map.js` | P0-19、P1-55/57/58/60/61/86/87 |
 | `src/hud.js` | P1-55/56/62/65/66/71/84 |
 | `src/audio.js` | P1-78 |
-| `src/gfx.js` | P1-81 |
+| `src/gfx.js` | P1-81、P1-98 |
+| `src/glb.js` | P1-102 |
+| `src/actor.js` | P1-98/99/100/101 |
 | `src/armory.js` | P1-70/80 |
 | `src/store.js` | P0-17、P1-71 |
 | `index.html` | P1-62/63/64/72/74、P2-82/85 |

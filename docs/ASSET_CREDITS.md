@@ -25,3 +25,29 @@ fc-weapons 项目对这些模型统一做过：原点移到握把、枪口朝 -Z
 https://github.com/zees-games/fc-weapons/blob/main/CREDITS.md
 
 近战武器仍使用本项目原有程序化模型，不涉及第三方资产。
+
+## 人物模型候选（**尚未下载、尚未引入项目**）
+
+以下条目仅为选型阶段记录的作者与许可信息，便于后续真正引入时直接满足署名要求；**当前代码库中没有这些模型文件，本表不构成「已使用」的声明**。
+
+| 候选模型 | 作者 | 授权 | 来源 | 状态 |
+|---|---|---|---|---|
+| German KSK operator - rigged（10,943 tris / 5,847 verts / 3 贴图 / 4 材质 / 1 段动画） | 42manako | CC BY 4.0（可商用，须署名） | https://sketchfab.com/3d-models/german-ksk-operator-rigged-110daf3d1884412989e41dc95866c579 | 已核实 `isDownloadable: true`；**未下载模型本体**，需登录 Sketchfab 手动下载 |
+
+> ⚠️ **权利风险（未结论，需用户拍板）**：该模型页描述原文为 "Model ripped from Call to Arms, rigged with Mixamo"，标签含 `Ripped` / `calltoarms`。CC BY 4.0 是上传者授予的许可，不自动覆盖原游戏权利人的权利；在引入前需自行确认是否接受该风险。署名信息在真正引入时应写进上表并同步 `README.md`。
+
+## 已下载的写实角色候选（**仅选型验证，尚未引入游戏包**）
+
+以下文件实际存放在 `shots/tmp/models/` 与 `shots/tmp/generated/`，只被 `shots/model-gallery.html` 等预览页加载，**未进入 `assets/models/`、未内嵌进 `src/gunassets.js`、未在游戏运行时使用**。CC0 不要求署名，此处记录来源与许可证据以便后续引入时复核。
+
+| 文件 | 来源 | 授权 | 规格 | 状态 |
+|---|---|---|---|---|
+| `special-forces-soldier.glb` | mint.gg / [Special Forces Soldier](https://mint.gg/free-3d-models/special-forces-soldier) | CC0 1.0（页面明示，无需署名） | 1.83MB / 19,148 tris / 3 贴图内嵌 / 静态无骨骼 | 写实特战队，头盔+夜视仪+巴拉克拉法帽+战术背心+护膝 |
+| `grab3d-soldier-rigged.glb` | grab3d.com / [Soldier](https://grab3d.com/models/characters/soldier) | **CC0 1.0，已下载 `LICENSE.txt` + `manifest.json` 核实** | 13.57MB / 278,969 tris / 24 骨 / run+walk 两段动画 / 3 贴图内嵌 / 1.276×0.462×1.800 m | 写实数码迷彩步兵，可动；分段续传下载（服务器单次仅给约 3MB） |
+| `mint-soldier-in-camouflage-uniform.glb` | mint.gg | CC0 1.0 | 2.13MB / 19,654 tris / 静态 | 对照候选 |
+| `mint-swat-police-officer.glb` | mint.gg | CC0 1.0 | 1.20MB / 19,984 tris / 静态 | 对照候选 |
+| `generated/generated_sf.glb` | 本次由参照图生成（参照 `mint.gg` CC0 PNG） | 本项目自行生成；参照图 CC0 | 27.02MB / 200,000 tris / 3 贴图内嵌 / 静态无骨骼 / Z-up 导出 | 高精度原型，四眼夜视仪+露嘴面罩 |
+
+> ⚠️ **AI 生成披露（grab3d 资产，必须保留）**：随包 `LICENSE.txt` 的 "Origin / AI disclosure" 写明 `Method: AI-assisted (contains AI-generated content)` —— 基础网格与贴图由 AI 图生 3D 工具（Meshy）生成，再在 Blender 清理；骨架、蒙皮与 walk/run 动画由 Meshy Auto-Rig 自动添加。**若发布平台要求披露 AI 生成内容（例如 Steam），该资产计为 AI-assisted**。`manifest.json` 的 `origin.ai_content` 为 `true`。
+>
+> 引入游戏前仍待确认：模型朝向/尺度与现有角色对齐、`hitProfile` 与 `handZ` 重映射、10 Bot 同屏的 278,969 tris ×10 与 `AnimationMixer` 开销、CC0 资产是否需要在 `README.md` 记录来源。

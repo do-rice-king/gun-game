@@ -14,10 +14,13 @@
     FPS.Combatant.call(this, game, team, name, false);
     // 个人竞技里所有 AI 都是敌人，不显示友方名牌
     const ffa = !!(game.mode && game.mode.ffa);
-    this.model = new FPS.CharacterModel(team, name, !ffa && team === FPS.TEAM_BLUE);
+    // ?actor=glb 且模板就绪时启用真 GLB 角色；否则（含加载失败）一律用原程序化角色
+    const Actor = FPS.GLBActor && FPS.GLBActor.enabled() ? FPS.GLBActor.Model : FPS.CharacterModel;
+    this.model = new Actor(team, name, !ffa && team === FPS.TEAM_BLUE);
     game.scene.add(this.model.root);
     this.cooldown = 0;
     this.reloadT = -1;
+    this.blind = 0; // 闪光弹致盲剩余时间（秒）
     this.bombTask = null; // 'plant' | 'defuse' | 'guard' | 'post' | 'flank'
     this.guardSite = null; // 分点驻守时负责的安放点 {x,z,name}
     this.postPos = null; // 进攻方占点站位 {x,z}
@@ -125,6 +128,7 @@
     this.spawnProtect = Math.max(0, this.spawnProtect - dt);
     this.alertT = Math.max(0, this.alertT - dt);
     this.stagger = Math.max(0, this.stagger - dt);
+    if (this.blind > 0) this.blind = Math.max(0, this.blind - dt);
     this.thinkT -= dt;
     if (this.thinkT <= 0) {
       this.thinkT = 0.12;
@@ -140,6 +144,12 @@
   /* ---------- 感知：视野 + 视线遮挡 + 听觉 ---------- */
   Bot.prototype.perceive = function () {
     const g = this.game;
+    // 闪光弹致盲：看不见也听不见，直接丢掉目标（不再追击）
+    if (this.blind > 0) {
+      this.target = null;
+      this.targetVisible = false;
+      return;
+    }
     const now = g.time;
     const col = g.map.colliders;
     const ex = this.pos.x;
@@ -164,10 +174,16 @@
       const ang = Math.abs(U.wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
       const aware = d < 7 || c === this.target || (this.alertT > 0 && c === this.attacker) || (shotRecently && d < 45);
       if (ang > 1.15 && !aware) continue;
-      if (
-        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.2, c.pos.z, col) &&
-        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.56, c.pos.z, col)
-      ) {
+      // 视线遮挡：墙/箱体挡住，或烟云挡住（身体与头都被挡才算看不见）
+      const bodyBlocked =
+        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.2, c.pos.z, col) ||
+        (FPS.SMOKE.blocksBotVision &&
+          FPS.Effects.smokeBlocksLine(ex, ey, ez, c.pos.x, c.pos.y + 1.2, c.pos.z));
+      const headBlocked =
+        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.56, c.pos.z, col) ||
+        (FPS.SMOKE.blocksBotVision &&
+          FPS.Effects.smokeBlocksLine(ex, ey, ez, c.pos.x, c.pos.y + 1.56, c.pos.z));
+      if (bodyBlocked && headBlocked) {
         continue;
       }
       if (d < bestD) {
@@ -459,7 +475,9 @@
       const dx = t.pos.x - this.pos.x;
       const dz = t.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz) || 1;
-      const los = FPS.Physics.los(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.2, t.pos.z, g.map.colliders);
+      const los = FPS.Physics.los(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.2, t.pos.z, g.map.colliders) &&
+        !(FPS.SMOKE.blocksBotVision &&
+          FPS.Effects.smokeBlocksLine(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.2, t.pos.z));
       if (d > ai.far || !los) {
         this.navigate(t.pos.x, t.pos.z, dt);
       } else {
@@ -532,6 +550,17 @@
   /* ---------- 瞄准与射击 ---------- */
   Bot.prototype.aimAndShoot = function (dt) {
     const g = this.game;
+    // 闪光弹致盲：丢失目标、不开火；同时把稳定度归零并放大瞄准误差，
+    // 恢复瞬间的第一枪会明显偏离（既有误差机制：settle<1 时误差 ×2.6）
+    if (this.blind > 0) {
+      this.target = null;
+      this.targetVisible = false;
+      this.settle = 0;
+      this.aimErrGoal.set(U.rand(-3.5, 3.5), U.rand(-1.6, 1.6), U.rand(-3.5, 3.5));
+      this.aimErr.copy(this.aimErrGoal);
+      this.cooldown = Math.max(this.cooldown, 0.3);
+      return;
+    }
     if (this.infected) {
       this.infectedAttack(dt);
       return;

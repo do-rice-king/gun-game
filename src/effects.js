@@ -189,6 +189,9 @@
   let puffs = null;
   let tracers = [];
   let flashes = [];
+  let bangLights = []; // 闪光弹的临时强光点光源
+  const smokeClouds = []; // 烟雾云：{ x, y, z, r, age, dur, density, sprites[] }
+  const smokeSprites = []; // 大尺度软云 sprite 池（回收复用）
   let decals = [];
   let decalCursor = 0;
   let flashLight = null;
@@ -253,6 +256,23 @@
 
     flashLight = new THREE.PointLight(0xffc070, 0, 14, 2);
     scene.add(flashLight);
+
+    // 烟雾：软云 sprite 池（每团烟云借 3 团，用完回收）
+    E.smokeTexture = makeSmokeTexture();
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: E.smokeTexture,
+        color: new THREE.Color().setScalar(1),
+        transparent: true,
+        depthWrite: false,
+        opacity: 0,
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.visible = false;
+      sp.frustumCulled = false;
+      scene.add(sp);
+      smokeSprites.push({ sprite: sp, busy: false });
+    }
   };
 
   E.setViewport = function (heightPx, fovRad) {
@@ -299,6 +319,69 @@
       flashLight.intensity = 0;
     }
 
+    // 闪光弹强光：随时间平方衰减，到期从场景移除（不残留）
+    for (let i = bangLights.length - 1; i >= 0; i--) {
+      const b = bangLights[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        scene.remove(b.light);
+        bangLights.splice(i, 1);
+        continue;
+      }
+      const t = b.life / b.maxLife;
+      b.light.intensity = b.peak * t * t;
+    }
+
+    // 烟雾云：密度先升后降，持续到期消散
+    for (let i = smokeClouds.length - 1; i >= 0; i--) {
+      const c = smokeClouds[i];
+      c.age += dt;
+      const t = c.age / c.dur;
+      if (t >= 1) {
+        for (let k = 0; k < c.sprites.length; k++) {
+          const sl = c.sprites[k].slot;
+          sl.busy = false;
+          sl.sprite.visible = false;
+          sl.sprite.material.opacity = 0;
+        }
+        smokeClouds.splice(i, 1);
+        continue;
+      }
+      const rise = Math.min(1, c.age / 1.0);
+      const fall = t > 0.8 ? Math.max(0, 1 - (t - 0.8) / 0.2) : 1;
+      c.density = Math.max(0, rise * fall);
+      // 软云：缓慢漂移 + 随密度淡入淡出
+      for (let k = 0; k < c.sprites.length; k++) {
+        const sp = c.sprites[k];
+        const s = sp.slot.sprite;
+        const wob = Math.sin(c.age * 0.7 + c.seed + k) * 0.18;
+        s.position.set(c.x + sp.ox + wob, c.y + sp.oy + c.age * 0.05, c.z + sp.oz + wob * 0.5);
+        const sc = sp.scale * (1 + c.age * 0.02);
+        s.scale.set(sc, sc, 1);
+        s.material.opacity = 0.72 * c.density;
+      }
+      // 烟尘粒子
+      const S = FPS.SMOKE;
+      c.spawnAcc += dt * S.particleRate * c.density;
+      while (c.spawnAcc >= 1) {
+        c.spawnAcc -= 1;
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.random() * c.r * 0.9;
+        puffs.spawn(
+          c.x + Math.cos(a) * rr,
+          c.y + (Math.random() - 0.4) * c.r * 0.7,
+          c.z + Math.sin(a) * rr,
+          (Math.random() - 0.5) * 0.5,
+          0.25 + Math.random() * 0.35,
+          (Math.random() - 0.5) * 0.5,
+          1.6 + Math.random() * 1.4,
+          0.55 + Math.random() * 0.5,
+          0.82, 0.82, 0.8, 0.55,
+          -0.25, 0.5, 1.8, false
+        );
+      }
+    }
+
     trauma = Math.max(0, trauma - dt * 1.9);
     shakeT += dt;
   };
@@ -315,7 +398,118 @@
       f.sprite.visible = false;
     });
     decals.forEach((d) => (d.visible = false));
+    for (let i = bangLights.length - 1; i >= 0; i--) {
+      scene.remove(bangLights[i].light);
+      bangLights.splice(i, 1);
+    }
+    for (let i = 0; i < smokeClouds.length; i++) {
+      for (let k = 0; k < smokeClouds[i].sprites.length; k++) {
+        const sl = smokeClouds[i].sprites[k].slot;
+        sl.busy = false;
+        sl.sprite.visible = false;
+        sl.sprite.material.opacity = 0;
+      }
+    }
+    smokeClouds.length = 0;
     trauma = 0;
+  };
+
+  function makeSmokeTexture() {
+    return canvasTexture(128, (g, s) => {
+      const c = s / 2;
+      const grad = g.createRadialGradient(c, c, 0, c, c, c);
+      grad.addColorStop(0, 'rgba(228,228,226,0.85)');
+      grad.addColorStop(0.45, 'rgba(206,206,203,0.55)');
+      grad.addColorStop(0.8, 'rgba(180,180,178,0.22)');
+      grad.addColorStop(1, 'rgba(160,160,158,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, s, s);
+      // 叠几团不规则白团，让软云看起来不是标准圆
+      g.globalCompositeOperation = 'source-atop';
+      for (let i = 0; i < 7; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.random() * c * 0.55;
+        const x = c + Math.cos(a) * rr;
+        const y = c + Math.sin(a) * rr;
+        const r = c * (0.18 + Math.random() * 0.3);
+        const g2 = g.createRadialGradient(x, y, 0, x, y, r);
+        g2.addColorStop(0, 'rgba(255,255,255,0.22)');
+        g2.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = g2;
+        g.beginPath();
+        g.arc(x, y, r, 0, Math.PI * 2);
+        g.fill();
+      }
+    });
+  }
+
+  /* ---------- 烟雾云（烟雾弹） ----------
+   * 落点生成一团持续烟雾：几团大尺度软云 sprite + 持续冒出的灰白烟尘粒子，
+   * 密度先升后降，到期整体消散（sprite 回收复用）。
+   * 烟云列表同时供视线遮挡查询（见 E.smokeClouds）。
+   */
+  E.smokeCloud = function (x, y, z, radius, dur) {
+    const S = FPS.SMOKE;
+    const r = radius || S.cloudRadius;
+    const life = dur || S.cloudDuration;
+    const c = {
+      x: x, y: y, z: z, r: r, age: 0, dur: life, density: 0,
+      sprites: [], seed: Math.random() * 1000, spawnAcc: 0,
+    };
+    const need = S.cloudSprites || 3;
+    for (let i = 0; i < need; i++) {
+      let slot = null;
+      for (let k = 0; k < smokeSprites.length; k++) {
+        if (!smokeSprites[k].busy) { slot = smokeSprites[k]; break; }
+      }
+      if (!slot) break;
+      slot.busy = true;
+      slot.sprite.visible = true;
+      slot.sprite.material.opacity = 0;
+      const a = (i / need) * Math.PI * 2 + Math.random();
+      const rr = r * 0.35;
+      c.sprites.push({
+        slot: slot,
+        ox: Math.cos(a) * rr,
+        oy: (Math.random() - 0.35) * r * 0.55,
+        oz: Math.sin(a) * rr,
+        scale: r * (1.15 + Math.random() * 0.5),
+      });
+    }
+    smokeClouds.push(c);
+    return c;
+  };
+
+  /** 当前所有烟雾云（只读用途：视线遮挡查询） */
+  E.smokeClouds = function () {
+    return smokeClouds;
+  };
+
+  /**
+   * 线段 a→b 是否被烟雾云挡住（视线遮挡查询）。
+   * 只负责"是否被挡"，不判断口径——挡谁由调用方按 config 的开关决定
+   * （Bot 用 FPS.SMOKE.blocksBotVision，玩家用 FPS.SMOKE.blocksPlayerVision）。
+   */
+  E.smokeBlocksLine = function (ax, ay, az, bx, by, bz) {
+    for (let i = 0; i < smokeClouds.length; i++) {
+      const c = smokeClouds[i];
+      if (c.density <= 0.05) continue;
+      if (FPS.Physics.segHitsSphere(ax, ay, az, bx, by, bz, c.x, c.y, c.z, c.r)) return true;
+    }
+    return false;
+  };
+
+  /* ---------- 爆闪（闪光弹） ----------
+   * 与破片手雷的火球不同：闪光弹是一次高强度点光 + 全屏白闪，由 HUD 层负责白屏，
+   * 这里只负责场景里那一下强光；强度随时间平方衰减，到期后从场景移除（不残留）。
+   */
+  E.flashBang = function (x, y, z, intensity, dur) {
+    const peak = intensity || 300;
+    const life = dur || 0.4;
+    const l = new THREE.PointLight(0xffffff, peak, 70, 2);
+    l.position.set(x, y, z);
+    scene.add(l);
+    bangLights.push({ light: l, life: life, maxLife: life, peak: peak });
   };
 
   /* ---------- 曳光弹 ---------- */
@@ -438,6 +632,50 @@
       );
     }
     puffs.spawn(px, py, pz, dx * 0.6, 0.3, dz * 0.6, 0.28, 0.3, 0.6, 0.05, 0.05, 0.5, 0, 2, 1.6, false);
+  };
+
+  /* ---------- 爆炸（破片手雷） ----------
+   * radius: 爆炸半径（米）。表现：中心强闪光 + 火星四射 + 灰烟扩散 + 点光 + 震屏。
+   */
+  E.explosion = function (px, py, pz, radius) {
+    const r = radius || 6;
+    // 中心闪光（加色粒子团）
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = U.rand(1, 5);
+      sparks.spawn(
+        px, py, pz,
+        Math.cos(a) * sp, U.rand(0.5, 5), Math.sin(a) * sp,
+        U.rand(0.08, 0.2), U.rand(0.08, 0.16),
+        3.2, 2.4, 0.9, 1, 6, 3, 0.4, false
+      );
+    }
+    // 火星四射
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const e = U.rand(-0.4, 1.1);
+      const sp = U.rand(4, 12) * (r / 6);
+      sparks.spawn(
+        px, py, pz,
+        Math.cos(a) * sp * Math.cos(e), Math.sin(e) * sp, Math.sin(a) * sp * Math.cos(e),
+        U.rand(0.25, 0.6), U.rand(0.03, 0.06),
+        3.4, 1.8, 0.5, 1, 12, 1.2, 0, false
+      );
+    }
+    // 灰烟扩散
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = U.rand(0.6, 3.2);
+      puffs.spawn(
+        px + Math.cos(a) * 0.3, py + U.rand(0, 0.6), pz + Math.sin(a) * 0.3,
+        Math.cos(a) * sp, U.rand(0.6, 2.4), Math.sin(a) * sp,
+        U.rand(0.8, 1.6), U.rand(0.25, 0.55),
+        0.42, 0.4, 0.38, 0.65, 1.2, 2.2, 2.6, false
+      );
+    }
+    // 点光与震屏
+    E.flashLight(px, py, pz, 90);
+    E.shake(0.35);
   };
 
   /* ---------- 抛壳 ---------- */

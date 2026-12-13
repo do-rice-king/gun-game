@@ -15,6 +15,9 @@
   let radarAcc = 0;
   let popupLife = 0;
   let bannerLife = 0;
+  let streakLife = 0;
+  let flashLife = 0; // 闪光弹致盲剩余时间
+  let flashDur = 0; // 本次致盲总时长
   const cache = {};
   const _v = new THREE.Vector3();
 
@@ -25,7 +28,8 @@
     [
       'hud', 'scoreBlue', 'scoreRed', 'nameBlue', 'nameRed', 'matchTarget', 'matchTimer', 'radar', 'killfeed', 'crosshair',
       'hitmarker', 'scope', 'dmgVignette', 'dmgDir', 'floaters', 'killPopup', 'healthBox', 'healthNum',
-      'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'invuln', 'invulnText', 'prompt',
+      'healthBar', 'weaponName', 'ammoMag', 'ammoReserve', 'bags', 'respawn', 'banner', 'streakBanner', 'invuln', 'invulnText', 'prompt',
+      'nadeRow', 'flashOverlay',
       'scoreboard', 'sbMode', 'sbBody', 'sbFootL', 'sbFootR',
       'loadout', 'loadoutBar', 'loadoutHint', 'loadoutTip',
     ].forEach((id) => (els[id] = $(id)));
@@ -46,9 +50,50 @@
     H.buildBags();
   };
 
+  /** 投掷物数量行：显示当前投掷物与剩余数量；未解锁 / 不可用时整行隐藏 */
+  H.nadeRow = function () {
+    const el = els.nadeRow;
+    if (!el) return;
+    const n = game.nade;
+    if (!n || !n.type || !nAllowed()) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      return;
+    }
+    const def = FPS.THROWABLES[n.type];
+    el.classList.remove('hidden');
+    el.classList.toggle('empty', n.count <= 0);
+    el.textContent = def.name + ' ×' + n.count + '（G 投掷）';
+  };
+  /** 感染体形态不可投掷；模式不允许时也不可用 */
+  function nAllowed() {
+    if (!game.nade || !game.nadeAllowed) return false;
+    if (game.player && game.player.infected) return false;
+    return true;
+  }
+
+  /* ---------- 闪光弹致盲 ---------- */
+  /** 全屏白闪 dur 秒；期间由 game 层屏蔽开火 / 开镜 */
+  H.flash = function (dur) {
+    const el = els.flashOverlay;
+    if (!el) return;
+    flashDur = Math.max(0.05, dur || 0);
+    flashLife = flashDur;
+    el.style.opacity = '1';
+  };
+  /** 是否正处于致盲状态 */
+  H.isFlashed = function () {
+    return flashLife > 0;
+  };
+  /** 立即解除致盲（回合重置 / 复位用） */
+  H.clearFlash = function () {
+    flashLife = 0;
+    flashDur = 0;
+    if (els.flashOverlay) els.flashOverlay.style.opacity = '0';
+  };
+
   /** 武器槽位条：按当前方案的三个槽位生成（空槽位灰显） */
-  H.buildBags = function () {
-    const bag = FPS.Store.bag();
+  H.buildBags = function () {    const bag = FPS.Store.bag();
     els.bags.innerHTML = '';
     FPS.SLOT_KEYS.forEach((key, i) => {
       const w = bag[key] ? FPS.WEAPONS[bag[key]] : null;
@@ -67,6 +112,7 @@
   H.reset = function (cfg) {
     cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = cache.target = cache.bombOn = cache.gap = cache.vig = cache.inf = null;
     radarAcc = 0;
+    H.clearFlash();
     const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
     H.timeLabel = opt ? opt.label : Math.round(cfg.timeLimit / 60) + ' 分钟';
     H.buildBags();
@@ -83,6 +129,8 @@
     els.killPopup.className = '';
     els.respawn.classList.add('hidden');
     els.banner.className = '';
+    els.streakBanner.className = '';
+    els.streakBanner.innerHTML = '';
     els.prompt.classList.remove('show');
     els.matchTimer.classList.remove('danger');
     H.vignette = 0;
@@ -187,10 +235,27 @@
     const el = document.createElement('div');
     el.className = 'feed';
     const tn = (n, t) => '<span class="' + (t === 0 ? 'b' : 'r') + '">' + n + '</span>';
-    el.innerHTML = tn(killer, killerTeam) + '<em>' + (head ? '爆头 · ' : '') + weaponName + '</em>' + tn(victim, victimTeam);
+    el.innerHTML = tn(killer, killerTeam) + '<em' + (head ? ' class="head"' : '') + '>' + (head ? '爆头 · ' : '') + weaponName + '</em>' + tn(victim, victimTeam);
     els.killfeed.appendChild(el);
     feed.push({ el: el, life: 5 });
     while (feed.length > 5) els.killfeed.removeChild(feed.shift().el);
+  };
+
+  /**
+   * 给刚插入的最后一条击杀信息加连杀角标（×N）。
+   * Bot 用灰色角标，玩家用金色角标；连杀数低于门槛时什么都不做。
+   */
+  H.markFeedStreak = function (streak, cls) {
+    if (!streak || streak < FPS.BROADCAST.feedMinStreak) return;
+    const last = feed[feed.length - 1];
+    if (!last) return;
+    const badge = document.createElement('i');
+    badge.className = 'sbadge ' + (cls || FPS.BROADCAST.botFeed);
+    badge.textContent = '×' + streak;
+    // 角标放在「武器名 <em>」之后、受害者名字之前
+    const em = last.el.querySelector('em');
+    if (em && em.nextSibling) last.el.insertBefore(badge, em.nextSibling);
+    else last.el.appendChild(badge);
   };
 
   H.killPopup = function (name, head) {
@@ -207,6 +272,33 @@
     void els.banner.offsetWidth;
     els.banner.className = 'show ' + (cls || '');
     bannerLife = dur || 2;
+  };
+
+  /**
+   * 连杀播报（独立元素与独立计时，不与 #banner 抢位）。
+   * tier 为 FPS.BROADCAST.tiers 里的一档；head 为真时追加金色「· 爆头」。
+   */
+  H.streak = function (tier, head) {
+    if (!tier) return;
+    const el = els.streakBanner;
+    const text = document.createElement('span');
+    text.className = 'sText';
+    text.textContent = tier.text;
+    text.style.color = tier.color;
+    text.style.fontSize = tier.size + 'px';
+    el.innerHTML = '';
+    el.appendChild(text);
+    if (head) {
+      const tag = document.createElement('span');
+      tag.className = 'sHead';
+      tag.textContent = FPS.BROADCAST.headTag;
+      el.appendChild(tag);
+    }
+    el.className = '';
+    void el.offsetWidth; // 重启动画
+    el.className = 'show ' + (tier.cls || '');
+    el.style.animationDuration = (tier.dur || 1.6) + 's';
+    streakLife = tier.dur || 1.6;
   };
 
   H.respawn = function (text) {
@@ -291,6 +383,17 @@
     const w = game.weapons;
     const cam = game.camera;
 
+    // 闪光弹致盲：白屏随时间衰减
+    if (flashLife > 0) {
+      flashLife -= dt;
+      const t = flashLife / flashDur;
+      if (els.flashOverlay) els.flashOverlay.style.opacity = String(Math.max(0, Math.min(1, t * 1.6)));
+      if (flashLife <= 0) {
+        flashLife = 0;
+        if (els.flashOverlay) els.flashOverlay.style.opacity = '0';
+      }
+    }
+
     // 准星：间距随扩散变化，开镜或阵亡时隐藏
     const scoped = w.scopeT > 0.5;
     const gap = Math.max(3, Math.tan(w.spreadDeg() * DEG) * (window.innerHeight / 2) / Math.tan(cam.fov * DEG / 2));
@@ -343,6 +446,13 @@
       for (let i = 0; i < nodes.length; i++) {
         nodes[i].classList.toggle('active', !p.infected && +nodes[i].dataset.slot === b.slot);
       }
+    }
+
+    // 投掷物数量（变化时才写 DOM）
+    const nk = game.nade ? game.nade.type + '|' + game.nade.count + '|' + game.nadeAllowed : '';
+    if (nk !== cache.nade) {
+      cache.nade = nk;
+      H.nadeRow();
     }
 
     // 比分与时间（按模式切换）
@@ -435,6 +545,13 @@
     if (bannerLife > 0) {
       bannerLife -= dt;
       if (bannerLife <= 0) els.banner.className = '';
+    }
+    if (streakLife > 0) {
+      streakLife -= dt;
+      if (streakLife <= 0) {
+        els.streakBanner.className = '';
+        els.streakBanner.innerHTML = '';
+      }
     }
     for (let i = feed.length - 1; i >= 0; i--) {
       feed[i].life -= dt;

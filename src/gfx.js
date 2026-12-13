@@ -660,9 +660,54 @@
         o.h = w * 0.6 + n * 0.4;
         o.rough = 0.75 + 0.2 * n;
         o.metal = 0;
-        o.ao = 0.85 + 0.15 * w;
+        o.ao = 0.8 + 0.2 * w;
       });
       return { normal: G.normalFromHeight(set.hgt, 1.5), orm: tex(set.orm, false) };
+    });
+  };
+
+  /**
+   * 迷彩布料：多尺度色块（近似 multicam 的亮/中/暗三档）+ 织物颗粒。
+   * 返回 { map }，颜色写在贴图里，材质 color 用白色，方便同一张贴图换 repeat 复用。
+   */
+  G.camo = function () {
+    return cached('camo', () => {
+      const set = bake(256, 256, (u, v, o, x, y) => {
+        const big = fbm(u * 9, v * 9, 9, 9, 4, 77);
+        const mid = fbm(u * 21, v * 21, 21, 21, 3, 91);
+        const n = big * 0.72 + mid * 0.28;
+        // 三档底色：对比压得很低，只做微妙的斑块，不做大花格
+        let r = 0x45;
+        let g = 0x49;
+        let b = 0x3e;
+        if (n > 0.545) {
+          r = 0x54;
+          g = 0x57;
+          b = 0x49;
+        } else if (n < 0.455) {
+          r = 0x36;
+          g = 0x3a;
+          b = 0x31;
+        }
+        // 稀疏深色斑点，打散大块色域的机械感
+        if (hash2(Math.floor(u * 200), Math.floor(v * 200), 13) > 0.992) {
+          r = 0x2b;
+          g = 0x2e;
+          b = 0x28;
+        }
+        const grain = 0.95 + 0.1 * hash2(x, y, 7);
+        o.r = r * grain;
+        o.g = g * grain;
+        o.b = b * grain;
+        o.a = 1;
+        o.h = 0.5 + (mid - 0.5) * 0.12;
+        o.rough = 0.94;
+        o.metal = 0;
+        o.ao = 1;
+      });
+      const map = tex(set.col, true);
+      map.repeat.set(3.2, 2.8);
+      return { map: map };
     });
   };
 
@@ -1210,21 +1255,51 @@
   };
   G.buildGunProcedural = buildGunProcedural;
 
-  /** 第一人称双臂（手套 + 袖管），handZ 为左手托护木的位置 */
-  G.buildArms = function (handZ) {
+  /** 第一人称双臂（战术手套 + 迷彩袖管），handZ 为左手托护木的位置。
+   * 2026-12-12：与第三人称特战兵同款材质（迷彩袖 + 皮革战术手套 + 硬塑护指），
+   * 并在腕部加低饱和队伍色识别带。手掌/护木的关键坐标保持原值，枪械握持不受影响。 */
+  G.buildArms = function (handZ, team) {
     const fab = G.fabric();
-    const sleeve = new THREE.MeshStandardMaterial({ color: 0x2a4a7c, roughness: 0.9, metalness: 0, normalMap: fab.normal });
-    const glove = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.72, metalness: 0.05 });
+    const camo = G.camo();
+    const t = team || 0;
+    // 队伍色只做低比例染色（与第三人称 teamTint 同口径），避免第一人称强光下变成发光色块
+    const teamBase = new THREE.Color(0x2c3029);
+    const teamHex = teamBase.clone().lerp(new THREE.Color([0x2f6fd0, 0xd0412f][t] || 0x2f6fd0), 0.38).getHex();
+    // 迷彩作战服袖子：与 CharacterModel 的 suitMat 一致（贴图给色，材质留白）
+    const sleeve = new THREE.MeshStandardMaterial({
+      name: 'armSleeve', color: 0xffffff, map: camo.map,
+      roughness: 0.94, metalness: 0.02, normalMap: fab.normal,
+      normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: fab.orm,
+    });
+    // 战术手套：深色皮革带颗粒高光，与第三人称 gloveMat 一致
+    const glove = new THREE.MeshStandardMaterial({
+      name: 'armGlove', color: 0x1d1f22, roughness: 0.58, metalness: 0.02, normalMap: fab.normal,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+    });
+    // 硬塑护指 / 护腕（第一人称灯光很强，压低 env 反射避免小配件发亮）
+    const armor = new THREE.MeshStandardMaterial({ name: 'armPlate', color: 0x2b2e33, roughness: 0.7, metalness: 0.04, envMapIntensity: 0.25 });
+    // 队伍色腕带：极低饱和 + 哑光，只做识别不抢镜（第一人称强光下亮蓝会变成荧光条）
+    const bandTint = new THREE.Color(0x2c3029).lerp(new THREE.Color(teamHex), 0.18).getHex();
+    const band = new THREE.MeshBasicMaterial({ name: 'armBand', color: bandTint });
     const g = new THREE.Group();
     const v = (x, y, z) => new THREE.Vector3(x, y, z);
-    // 右手握把
+
+    /* ---- 右手（握把）---- 手掌关键坐标保持原值，保证仍贴在枪握把上 */
     g.add(rbox(0.062, 0.085, 0.075, glove, 0.004, -0.092, 0.072, { r: 0.02 }));
     g.add(rbox(0.06, 0.03, 0.05, glove, 0, -0.046, 0.03, { r: 0.012 }));
+    g.add(rbox(0.058, 0.018, 0.055, armor, 0.006, -0.128, 0.072, { r: 0.008 }));   // 手背护片
+    g.add(rbox(0.064, 0.012, 0.052, band, 0, -0.050, 0.031, { r: 0.006 }));        // 腕部队伍色带
     g.add(capsule(v(0.012, -0.1, 0.09), v(0.14, -0.32, 0.44), 0.042, sleeve, 12));
-    // 左手托护木
+    // 袖口束带
+    g.add(capsule(v(0.045, -0.155, 0.16), v(0.062, -0.178, 0.19), 0.045, armor, 10));
+
+    /* ---- 左手（托护木）---- */
     g.add(rbox(0.066, 0.062, 0.085, glove, -0.004, -0.052, handZ, { r: 0.02 }));
     g.add(rbox(0.07, 0.03, 0.06, glove, 0.004, -0.012, handZ - 0.012, { r: 0.012 }));
+    g.add(rbox(0.062, 0.016, 0.062, armor, -0.004, -0.084, handZ, { r: 0.008 }));  // 手背护片
+    g.add(rbox(0.068, 0.012, 0.058, band, 0.004, -0.014, handZ - 0.012, { r: 0.006 }));
     g.add(capsule(v(-0.012, -0.062, handZ + 0.02), v(-0.24, -0.36, handZ + 0.44), 0.042, sleeve, 12));
+    g.add(capsule(v(-0.055, -0.13, handZ + 0.08), v(-0.075, -0.155, handZ + 0.11), 0.045, armor, 10));
     return g;
   };
 
