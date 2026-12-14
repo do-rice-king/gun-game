@@ -1350,6 +1350,16 @@
       null, // 红：不用集结，直接去 A/B 点架枪
     ];
 
+    // 第 10 步（之三）：爆破模式的进攻集结。爆破的蓝方是任务式推进（安放/占位/掩护），
+    // 任务从第 0 秒就下达 → 安放手与「没有前进位的那名占位 Bot」直接冲向安放点，
+    // 实测 11 s 就走到交叉口被 A 点红方看见。这里让进攻方前 4 s 原地集结（不前进、也不领任务），
+    // 4 s 后再执行安放/占位/掩护（红方驻守与玩家不受影响）。未声明 bombPushDelay 的地图 delay=0。
+    const bombPushDelay = 2;
+    // 外围游走位的半径带（默认 16~30 m）：B 洞东口到 B 点只有 ~19 m 通视，
+    // 16 m 的游走位常常正好落在 B 点红方的视线里（实测 9.9~10.8 s 首枪）。
+    // 沙漠二号放宽到 28~40 m，游走位退到中路 / B 洞西段，双方要真正贴脸才会交火。
+    const bombFlank = [28, 40];
+
     return {
       group: B.group,
       colliders: B.colliders,
@@ -1363,6 +1373,8 @@
       patrolPoints: patrolPoints,
       patrolPointsByTeam: patrolPointsByTeam,
       openingTime: openingTime,
+      bombPushDelay: bombPushDelay,
+      bombFlank: bombFlank,
       openingPoints: openingPoints,
       update: function () {},
     };

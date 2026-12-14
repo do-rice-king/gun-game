@@ -273,14 +273,17 @@
     return fallback.p;
   }
 
-  /** 进攻方外围游走点：安放点周边 16~30 m 的可通行位置（在中路牵制守方，不去安放点送死） */
+  /** 进攻方外围游走点：安放点周边的可通行位置（默认 16~30 m；大图可用 map.bombFlank 指定半径带） */
   function pickFlankSpot(bot) {
     const g = bot.game;
     const site = g.bomb && g.bomb.site;
     if (!site) return null;
+    const ring = (g.map && g.map.bombFlank) || null;
+    const rMin = ring ? ring[0] : 16;
+    const rMax = ring ? ring[1] : 30;
     for (let k = 0; k < 10; k++) {
       const a = Math.random() * Math.PI * 2;
-      const r = 16 + Math.random() * 14;
+      const r = rMin + Math.random() * (rMax - rMin);
       const x = site.x + Math.cos(a) * r;
       const z = site.z + Math.sin(a) * r;
       if (!g.grid || FPS.Nav.isFree(g.grid, x, z)) return { x: x, z: z };
@@ -302,6 +305,14 @@
       return;
     }
     const ai = this.weapon.ai;
+
+    // 爆破模式开局集结（地图声明 bombPushDelay 秒）：蓝方这段时间原地待命，不领任务也不前压，
+    // 集结结束后再执行安放/占位/掩护；红方驻守与玩家都不受影响。未声明的地图/模式直接跳过。
+    if (g.mode && g.mode.bomb && this.team === FPS.TEAM_BLUE && !this.infected &&
+        g.map.bombPushDelay && g.time < g.map.bombPushDelay) {
+      this.path = null;
+      return;
+    }
 
     // 感染者：始终追击最近目标，不使用枪械与炸弹任务
     if (this.infected) {

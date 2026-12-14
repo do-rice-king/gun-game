@@ -2394,6 +2394,10 @@
     assignGuardTasks();
     // 进攻方安放任务
     if (B.sites.length) {
+      // 大图可声明「进攻集结时间」bombPushDelay（秒）：这段时间里蓝方不领任务，
+      // 按巡逻规律在自家半场走位，之后才执行安放/占位/掩护。未声明的地图 delay=0，行为不变。
+      const pushDelay = (G.map && G.map.bombPushDelay) || 0;
+      if (G.time < pushDelay) return;
       // 沙漠二号等多安放点地图：安放手回合内固定，只有安放手阵亡/失效时才重选（选人依据＝离本回合安放点最近）
       let planter = B.planter;
       if (!planter || !planter.alive || planter.team !== FPS.TEAM_BLUE) {
