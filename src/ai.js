@@ -512,7 +512,18 @@
       this.patrolT -= dt;
       if (!this.path && this.patrolT <= 0) {
         this.patrolT = U.rand(0.4, 1.6);
-        const pts = g.map.patrolPoints;
+        // 大图可按半场给两套巡逻点（map.patrolPointsByTeam）：各自守/推自己那半边，
+        // 避免双方开局就横穿整张图对跑；map.openingPoints / openingTime 再给一个开局窗口
+        // （前 N 秒只走自家半场的集结位）。未声明这些字段的地图、以及个人竞技 / 波次 / 感染
+        // 这些没有「半场」概念的模式，仍走共用巡逻点，行为不变。
+        const mo = g.mode;
+        const splitOk = mo && !mo.ffa && !mo.waves && !mo.infection;
+        const byTeam = splitOk ? g.map.patrolPointsByTeam : null;
+        const opening = splitOk && g.map.openingPoints && g.time < (g.map.openingTime || 0)
+          ? g.map.openingPoints[this.team] : null;
+        const pts = (opening && opening.length) ? opening
+          : (byTeam && byTeam[this.team] && byTeam[this.team].length) ? byTeam[this.team]
+          : g.map.patrolPoints;
         if (pts && pts.length) {
           const p = pickPatrol(this, pts);
           this.setPath(p.x, p.z);
