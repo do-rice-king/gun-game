@@ -134,7 +134,7 @@
     /* ---------- 战绩面板（按住 Tab） ---------- */
     #scoreboard {
       position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-      min-width: 460px; max-width: 90vw; padding: 16px 20px 12px;
+      min-width: 600px; max-width: 90vw; padding: 16px 20px 12px;
       background: rgba(10, 18, 28, .88); border: 1px solid rgba(255, 255, 255, .14); border-radius: 8px;
       box-shadow: 0 16px 48px rgba(0, 0, 0, .55);
     }
@@ -145,9 +145,10 @@
     #scoreboard .sbTitle em { font-style: normal; font-size: 12px; font-weight: 400; letter-spacing: 1px; opacity: .65; }
     #scoreboard .sbTeam { margin: 8px 0 4px; font-size: 12px; letter-spacing: 2px; opacity: .8; }
     .sbTable { width: 100%; border-collapse: collapse; font-size: 14px; }
-    .sbTable th { padding: 4px 8px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); }
+    .sbTable th { padding: 4px 8px; font-size: 12px; font-weight: 500; text-align: left; opacity: .6; border-bottom: 1px solid rgba(255, 255, 255, .15); white-space: nowrap; }
     .sbTable td { padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
-    .sbTable td.num { text-align: right; font-variant-numeric: tabular-nums; width: 52px; }
+    .sbTable td.num { text-align: right; font-variant-numeric: tabular-nums; width: 52px; white-space: nowrap; }
+    .sbTable td.num.sbStreak { width: 68px; }
     .sbTable tr.me td { background: rgba(255, 209, 102, .12); font-weight: 700; }
     .sbTable tr.me td:first-child { box-shadow: inset 3px 0 0 #ffd166; }
     .sbTable tr.dead td { opacity: .5; }

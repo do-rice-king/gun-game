@@ -1658,6 +1658,8 @@
     G.weapons.applyBag();
     G.fov = P.fov;
     G.fovPunch = 0;
+    // 开局清零最高连杀（spawn 只清当前连杀，阵亡重生时最高连杀需保留）
+    for (let i = 0; i < G.combatants.length; i++) G.combatants[i].maxStreak = 0;
     for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i], null, 'init');
     // 投掷物：按商店解锁与模式刷新可用种类与数量
     G.resetNades();
@@ -2057,7 +2059,10 @@
     B.posts = null; // 占位表随新安放点重算
     B.postsSite = '';
     pickRoundSite();
-    for (let i = 0; i < G.combatants.length; i++) spawn(G.combatants[i]);
+    for (let i = 0; i < G.combatants.length; i++) {
+      G.combatants[i].maxStreak = 0; // 回合重置清零最高连杀
+      spawn(G.combatants[i]);
+    }
     // 回合重置：清空场上的手雷并补满玩家携带数量（回合规则本身不变）
     FPS.Throwables.reset();
     G.resetNades();
@@ -2682,6 +2687,7 @@
       if (G.time - attacker.streakT > BC.window) attacker.streak = 0;
       attacker.streak++;
       attacker.streakT = G.time;
+      if (attacker.streak > attacker.maxStreak) attacker.maxStreak = attacker.streak;
     }
     victim.streak = 0;
     if (head && attacker.isPlayer) G.headshots++;

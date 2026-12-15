@@ -26,9 +26,10 @@
     this.lastShotTime = -99;
     this.model = null;
     this.crouch = 0;
-    // 连杀计数：streak = 当前连杀数，streakT = 最近一次击杀的时刻（秒）
+    // 连杀计数：streak = 当前连杀数，streakT = 最近一次击杀的时刻（秒），maxStreak = 本局最高连杀
     this.streak = 0;
     this.streakT = -99;
+    this.maxStreak = 0;
   }
 
   Combatant.prototype.aimDir = function (out) {

@@ -695,18 +695,24 @@
     ];
   }
 
-  /** 单行 HTML：阵营标签 + 名字 + 击杀 + 死亡 + 状态 */
+  /** 单行 HTML：阵营标签 + 名字 + 击杀 + 死亡 + 当前连杀 + 最高连杀 + 状态 */
   function sbRow(c) {
     const mode = game.mode;
     const ffa = !!(mode && mode.ffa);
     const tagCls = mode && mode.infection ? (c.infected ? 'inf' : 'human') : '';
     const tag = mode && mode.infection ? '<span class="tag ' + tagCls + '">' + (c.infected ? '感染' : '人类') + '</span>' : '';
     const teamCls = ffa ? '' : c.team === 0 ? 'b' : 'r';
+    // 当前连杀与 FPS.BROADCAST 同口径：超过连杀窗口未再击杀则按 0 显示
+    const BC = FPS.BROADCAST;
+    const streak = c.streak > 0 && c.streakT >= 0 && game.time - c.streakT <= BC.window ? c.streak : 0;
+    const maxStreak = c.maxStreak || 0;
     return (
       '<tr class="' + (c.isPlayer ? 'me' : '') + (c.alive ? '' : ' dead') + '">' +
       '<td class="' + teamCls + '">' + c.name + tag + '</td>' +
       '<td class="num">' + c.kills + '</td>' +
       '<td class="num">' + c.deaths + '</td>' +
+      '<td class="num sbStreak">' + streak + '</td>' +
+      '<td class="num sbStreak">' + maxStreak + '</td>' +
       '<td class="num">' + (c.alive ? '存活' : '阵亡') + '</td>' +
       '</tr>'
     );
@@ -733,7 +739,8 @@
       html += '<div class="sbTeam ' + gr.cls + '">' + gr.title + ' · ' + list.length + ' 人</div>';
       html +=
         '<table class="sbTable"><thead><tr><th>玩家</th><th style="text-align:right">击杀</th>' +
-        '<th style="text-align:right">死亡</th><th style="text-align:right">状态</th></tr></thead><tbody>' +
+        '<th style="text-align:right">死亡</th><th style="text-align:right">当前连杀</th>' +
+        '<th style="text-align:right">最高连杀</th><th style="text-align:right">状态</th></tr></thead><tbody>' +
         list.map(sbRow).join('') +
         '</tbody></table>';
     }
