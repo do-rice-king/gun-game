@@ -2,6 +2,7 @@
 
 > 日期：2026-12-15　｜　范围：gun-game（纯静态 Three.js FPS）　｜　结论级别：选型建议，不含代码改动
 > 结论先行：**市面上没有一个"合法 + 可直接接入"的 de_dust2 资产；而仓库里其实已经有一张程序化「沙漠二号」（`dust2`）。推荐走"精修现有程序化地图"路线，不引入外部地图资产。**
+> 2026-12-15 追问补充（下载二手模型大幅魔改是否可行）见文末 [补充篇](#补充篇2026-12-15-追问二手-dust2-模型大幅魔改是否可行)。
 
 ---
 
@@ -235,3 +236,120 @@
 | GLB 解析与贴图内嵌 | `src/glb.js:35-110` |
 | 地图贴图资源释放 | `src/game.js:323-332` |
 | 已知地图问题（雷达/高台/窄缝/爆破） | `docs/TODO.md` P1-56、P1-58、P1-60、P0-19 |
+
+---
+
+## 补充篇（2026-12-15 追问）：二手 dust2 模型大幅魔改是否可行
+
+> 问题：把 Sketchfab 上二次搬运的 dust2 下载下来，改材质、改布局、重新拓扑，能不能直接用于游戏？
+> 口径：以下是产品选型用的实务分析，**不构成法律意见**；对外发布前建议让法务过一遍。
+
+### 补-0 结论
+
+**不值得。** 三个理由，按决定性排序：
+
+1. **修改不产生"新授权"**：演绎作品的版权只覆盖你新增的部分，不覆盖底层素材；改材质/重拓扑不能把 Valve 的权利"洗"成上传者的 CC 授权。
+2. **"改到面目全非"等于没用这个资产**：如果改到看不出原图，法律上你靠的是"独立创作"而不是"授权"，此时模型的利用价值已经归零，却仍要承担"接触过原作"的举证风险。
+3. **技术上省不掉任何接入工作**：魔改后仍要补 AABB 碰撞、2D 导航、点位、坡道/台阶、加载与释放；工作量 ≥ 路线 A，而路线 A 已经大于路线 B。
+
+### 补-1 版权四问
+
+#### Q1：大幅修改能不能形成可用的新授权？
+
+**不能。**
+
+- 美国版权局 [Circular 14](https://www.copyright.gov/circs/circ14.pdf)：「演绎作品的版权仅覆盖首次出现在该作品中的新增、修改或其他新素材，**不延伸到任何既有素材**」，且演绎不能延长原作品的保护期。
+- 我国 [《著作权法》第三条](https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html) 保护的是有独创性的表达；[最高人民法院的示范判决](https://www.court.gov.cn/zixun/xiangqing/463511.html) 明确：**游戏玩法规则属于思想/系统/操作方法，不受著作权保护，受保护的是对规则的独创性表达**。
+- [最高人民检察院的类案指引](https://www.spp.gov.cn/spp/llyj/202512/t20251220_713968.shtml) 进一步说明：若只在原作基础上局部调整、细微差别占比低、**未改变核心独创性表达**，整体仍构成实质性相似，属于"非精确复制"而非合法改编。
+
+**落到 dust2 上**：换一套贴图、重拓扑表面、挪几个箱子，只要空间比例、标志性建筑轮廓、"整体观感"还能被认出来，就仍是侵权演绎；改到完全不可辨认，那你做的就是新地图，不需要这个模型。
+
+#### Q2：上传者标注的 CC 授权对 Valve 资产有效吗？
+
+**对 Valve 的部分无效。**
+
+- [CC BY 4.0 法律文本](https://creativecommons.org/licenses/by/4.0/legalcode.en) 的「Considerations for licensors」要求许可人**先取得所有必要权利**，并清楚标注不受许可约束的第三方材料；[CC 官方 FAQ](https://creativecommons.org/faq/) 也说明 CC 许可只覆盖许可人自己持有的著作权，商标等其他权利不在其中。
+- 因此：上传者只能授权**他自己新增的部分**；Valve 的网格、贴图、布局表达，他无权处分，CC 授权落空。
+- 三种常见许可都救不了：CC BY 只解决"署名"、不解决"授权"，真正的权利人 Valve 并未同意；CC BY-NC 禁止商用；CC BY-ND 直接禁止修改。
+- 平台侧也印证这一点：[Sketchfab 帮助中心](https://help.sketchfab.com/en/articles/16152217-downloading-3d-models) 只说明"下载即须遵守该模型标注的许可"，并不对上传者的权利瑕疵做担保。
+
+#### Q3：Valve 的 Mod Content Usage 对"修改后使用"具体怎么规定？
+
+[Mod Content Usage](https://developer.valvesoftware.com/wiki/Mod_Content_Usage) 的原文要点：
+
+- **非商业 mod / 同人游戏**：Valve 第一方素材（模型、贴图、材质、音效等）**可以**在 Valve 游戏之间移植，**也可以移植到其他引擎**（含非 Source 引擎）。
+- 但紧接着一句关键限制：**"原版地图（vanilla maps）一般不应不经反编译和修改就逐字移植"**——言下之意，"反编译 + 修改"才是被容忍的形态，"原样搬运"不是。
+- 该容忍**不覆盖**游戏代码，也不覆盖社区 Workshop 地图里的第三方素材。
+- **商业发行**：必须事先联系 Valve 取得授权；跨引擎使用 Source 贴图/材质**不在**默认允许范围（仅"商业且运行在 Source 上、且不含 Valve 商标"的情形被明确提及）。
+- 性质提醒：这是 Valve 开发者社区的实务说明，**不是许可协议**，随时可能收紧，也不能对抗 DMCA。
+
+#### Q4：非商业 vs 商业，风险等级
+
+| 场景 | 依据 | 风险等级 |
+| --- | --- | --- |
+| 用 Sketchfab 二手 CC-BY 模型，改材质/重拓扑后接入 | 授权链断裂，上传者无权处分 Valve 素材 | **高**（与是否商业无关） |
+| 反编译 Valve 地图 → 修改 → 非商业同人、公开仓库分发 | 落在 Valve 容忍区间，但仍非许可；仓库/release 属"向公众再分发" | **中**（可能被下架、发行平台可拒） |
+| 同上，但不公开、仅本地自用 | 容忍区间 | **低**（仍非合法授权） |
+| 任何形式的商业化（广告、付费、打包发行） | 跨引擎 + 商用需书面授权 | **高**（直接阻断发行） |
+| 只参考布局、几何与贴图全部自建 | 思想/表达二分，未复制表达 | **低** |
+
+> 补充：本仓库是公开 GitHub 仓库且有 release 产物，"非商业"只能降低被追责的意愿，不能改变"向公众再分发"的事实。
+
+### 补-2 实务上相对安全的做法
+
+按风险从低到高：
+
+1. **只把 dust2 当设计参考，自建全部表达（推荐）**：用文字规格描述路线拓扑、包点关系、视线长度、回合节奏，几何、贴图、名称全部原创。可以看截图/视频做参考，但**不导入、不描摹网格，不复用贴图**。这正是路线 B。
+2. **原创模块化沙漠建筑件**：自制或采购可商用（CC0/Standard）的墙、门洞、拱门、箱体，程序化拼装，碰撞仍手写。视觉可以"像沙漠小镇"，但不复刻 Valve 的具体建筑。
+3. **反编译 Valve 地图后修改，非商业、不公开**：落在 Valve 容忍区间，但一旦公开分发就进入"中风险"，且要保留署名、不做商业化。
+4. **下载二手 CC-BY 模型改一改当自有资产**：不可行，授权无效，修改不洗白。
+
+#### 布局和玩法结构受著作权保护的强度（实践口径）
+
+| 层次 | 内容 | 保护强度 | 实践建议 |
+| --- | --- | --- | --- |
+| 玩法/结构 | 三路拓扑、A/B 两点、长门/中门/短道的连接关系、交火节奏 | **弱**（接近思想/规则，多数判例不单独保护） | 可以借鉴，玩家"一眼认出是 dust2 的路线"通常没问题 |
+| 整体观感 | 具体尺寸比例、掩体位置组合、空间序列形成的"整体概念与感觉" | **中**（可能作为视听/图形作品整体比对） | 不要做 1:1 尺寸复刻；关键地标做原创变体 |
+| 具体表达 | 建筑造型、贴图、道具、名称/Logo、角色 | **强** | 一律不要复用 |
+
+- 美国第九巡回法院在 [Micro Star v. FormGen](https://h2o.law.harvard.edu/collages/15474) 中认定：**描述关卡布局的 MAP 文件本身可以构成演绎作品**；该案中 mod 还直接使用了原作美术，法院据"整体观感"认定实质性相似、且商业发行不构成合理使用。这说明"只搬布局数据"并非绝对安全，**布局 + 原作美术**的组合最危险。
+- "Clean room" 的正确用法：[先由一组人只看原作、产出不含表达的规格说明，再由另一组人只按规格从零制作](https://www.legal500.com/intelligence/nigeria/intellectual-property/the-adobe-ai-clones-where-is-the-ip-line-drawn)。它主要用于证明"独立创作"，但**不能洗白实际复制**——如果制作组仍然照着原模型描，clean room 形式也救不了。
+
+### 补-3 技术：魔改后接入还缺什么，与精修 maps.js 的对比
+
+| 缺口 | 现架构约束 | 魔改模型接入要补 | 精修 `maps.js` 要补 |
+| --- | --- | --- | --- |
+| 碰撞 | 只认 AABB；现有 dust2 已有约 100+ 个碰撞体（41 段墙 + 39 个木箱 + 20 个盒体 + 8 组油桶 + 5 个地面/边界） | 按真图重新手写，估算 150–300 个 | 已有，只改布局 |
+| 寻路 | 2D 均匀网格，高台=障碍（P1-58） | 全部导航参数 + 高台需第二层导航 | 已有 |
+| 坡道/台阶 | 无 step-up、无斜坡；只能跳约 1.1 m | 抹平坡道，或改物理（架构改动） | 用 ≤0.7 m 跳箱表达，已有范式 |
+| 出生/包点/刷怪/巡逻 | 契约必需 `spawns / sites / waveSpawns / patrolPoints` | 全部重写 | 已有 |
+| 雷达 | 依赖 `radarRects` | 逐段重画 | 已有 |
+| 资源格式 | 只吃 GLB、贴图必须内嵌；不支持 Draco/meshopt/KTX2 | 重新导出/打包 GLB，贴图转内嵌 | 0 |
+| 体积/首屏 | 当前 21 个脚本同步加载、约 22 MB（`gunassets.js` 20.9 MB） | +20–60 MB 估算（base64 +33%），解析与首帧明显变慢 | 0 |
+| 释放 | `disposeMap()` 不释放材质贴图 | 修释放逻辑 + 实测显存 | 0 |
+| 材质/光照 | `MeshStandardMaterial`，无 lightmap 通路 | 重烘焙或重做 PBR，否则原图烘焙光丢失 | 0（程序化贴图） |
+| 阴影/边界 | 按 `bounds` 拟合、玩家被 `bounds` 夹取 | `bounds` 与模型对齐 | 已有 |
+
+**工作量对比**：
+
+- 魔改接入 = 路线 A 的全部接入成本 + 美术重做（重拓扑/材质/烘焙）成本 + 更高的法律风险。
+- 精修 `maps.js` = 布局与平衡调整，玩法数据全部复用。
+- 量级：魔改接入 **大**，精修 **小–中**；且魔改**不减少任何一项**接入工作。
+
+### 补-4 一句话结论
+
+**这条路不值得走。** "魔改"既洗不白授权，也省不掉接入成本；它是"路线 A 的成本 + 美术重做的成本 + 更高的法律风险"，收益只有"更像原版"。要更像 dust2，走路线 B 做布局对齐即可。
+
+### 补-5 补充来源
+
+- [U.S. Copyright Office · Circular 14: Copyright in Derivative Works and Compilations](https://www.copyright.gov/circs/circ14.pdf)
+- [Creative Commons · BY 4.0 法律文本（Considerations for licensors）](https://creativecommons.org/licenses/by/4.0/legalcode.en)
+- [Creative Commons · FAQ（许可范围）](https://creativecommons.org/faq/)
+- [Valve Developer Community · Mod Content Usage](https://developer.valvesoftware.com/wiki/Mod_Content_Usage)
+- [Valve Developer Community · Decompiling Maps](https://developer.valvesoftware.com/wiki/Decompiling_Maps)
+- [最高人民法院 · 如何保护游戏玩法规则（示范判决）](https://www.court.gov.cn/zixun/xiangqing/463511.html)
+- [最高人民检察院 · 厘清复制改编边界，确立"二次创作"认定规则](https://www.spp.gov.cn/spp/llyj/202512/t20251220_713968.shtml)
+- [Micro Star v. FormGen Inc.（Harvard H2O 案例全文）](https://h2o.law.harvard.edu/collages/15474)
+- [Legal 500 · Clean-room 与独立创作](https://www.legal500.com/intelligence/nigeria/intellectual-property/the-adobe-ai-clones-where-is-the-ip-line-drawn)
+- [中华人民共和国著作权法（国家版权局）](https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html)
+- [Sketchfab Help · Downloading 3D models（许可说明）](https://help.sketchfab.com/en/articles/16152217-downloading-3d-models)
