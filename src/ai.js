@@ -83,6 +83,14 @@
     this.escapeX = 0;
     this.escapeZ = 0;
     this.stepDist = 0;
+    // 投掷物：每条命每种 1 枚，低频投掷（参数集中在 FPS.NADE.bot）
+    const nb = FPS.NADE.bot || {};
+    const stock = nb.stock != null ? nb.stock : 1;
+    this.nadeStock = { frag: stock, flash: stock, smoke: stock };
+    const fd = nb.firstDelay || [4, 10];
+    this.nadeCd = U.rand(fd[0], fd[1]);
+    this.nadeSeq = this.nadeSeq || 0; // 跨出生保留轮换序号，避免每条命总扔同一种
+    this.nadeDanger = null;
   };
 
   /** 出生：随机分配枪械 */
@@ -121,6 +129,7 @@
   };
 
   Bot.prototype.update = function (dt) {
+    const g = this.game;
     if (!this.alive) {
       this.model.update(dt, 0, 0);
       return;
@@ -136,6 +145,25 @@
     }
     this.decide(dt);
     this.aimAndShoot(dt);
+    this.considerNade(dt);
+    // 躲开自己刚扔出的投掷物预计爆点（不自杀）
+    if (this.nadeDanger) {
+      const nd = this.nadeDanger;
+      if (g.time >= nd.until) {
+        this.nadeDanger = null;
+      } else {
+        const dx = this.pos.x - nd.x;
+        const dz = this.pos.z - nd.z;
+        const d = Math.hypot(dx, dz);
+        if (d < nd.r) {
+          const l = d || 1;
+          this.wantX = dx / l;
+          this.wantZ = dz / l;
+          this.speedMul = 1.25;
+          this.path = null;
+        }
+      }
+    }
     this.move(dt);
     this.model.sync(this);
     this.model.update(dt, Math.hypot(this.vel.x, this.vel.z), this.pitch);
@@ -174,13 +202,15 @@
       const ang = Math.abs(U.wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
       const aware = d < 7 || c === this.target || (this.alertT > 0 && c === this.attacker) || (shotRecently && d < 45);
       if (ang > 1.15 && !aware) continue;
-      // 视线遮挡：墙/箱体挡住，或烟云挡住（身体与头都被挡才算看不见）
+      // 视线遮挡：墙挡住，或烟云挡住（身体与头都被挡才算看不见）；
+      // 可穿透木箱与子弹穿透同一口径：按当前武器 penMax 层内不算遮挡
+      const penMax = (this.weapon && this.weapon.penMax) || 0;
       const bodyBlocked =
-        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.2, c.pos.z, col) ||
+        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.2, c.pos.z, col, penMax) ||
         (FPS.SMOKE.blocksBotVision &&
           FPS.Effects.smokeBlocksLine(ex, ey, ez, c.pos.x, c.pos.y + 1.2, c.pos.z));
       const headBlocked =
-        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.56, c.pos.z, col) ||
+        !FPS.Physics.los(ex, ey, ez, c.pos.x, c.pos.y + 1.56, c.pos.z, col, penMax) ||
         (FPS.SMOKE.blocksBotVision &&
           FPS.Effects.smokeBlocksLine(ex, ey, ez, c.pos.x, c.pos.y + 1.56, c.pos.z));
       if (bodyBlocked && headBlocked) {
@@ -486,7 +516,8 @@
       const dx = t.pos.x - this.pos.x;
       const dz = t.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz) || 1;
-      const los = FPS.Physics.los(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.2, t.pos.z, g.map.colliders) &&
+      const penMax = (this.weapon && this.weapon.penMax) || 0;
+      const los = FPS.Physics.los(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.2, t.pos.z, g.map.colliders, penMax) &&
         !(FPS.SMOKE.blocksBotVision &&
           FPS.Effects.smokeBlocksLine(this.pos.x, this.pos.y + EYE, this.pos.z, t.pos.x, t.pos.y + 1.2, t.pos.z));
       if (d > ai.far || !los) {
@@ -713,6 +744,100 @@
     this.model.muzzleWorld(_c);
     FPS.Effects.muzzleFlash(_c.x, _c.y, _c.z, def.flashScale);
     FPS.Audio.playAt(def.sound, ox, oy, oz, 0.9);
+  };
+
+  /* ---------- 投掷物（沿用 FPS.Throwables 同一套飞行/爆炸/结算） ---------- */
+  Bot.prototype.considerNade = function (dt) {
+    const g = this.game;
+    const nb = FPS.NADE.bot || {};
+    if (this.nadeCd > 0) this.nadeCd = Math.max(0, this.nadeCd - dt);
+    if (this.nadeCd > 0) return;
+    if (this.infected || this.blind > 0 || !this.target || !this.targetVisible) return;
+    if (g.prepLeft > 0 || (g.mode && g.mode.throwables === false)) return;
+    if (!this.weapon || this.weapon.melee) return;
+    if (!this.nadeStock) return;
+    const t = this.target;
+    const dist = Math.hypot(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
+    if (!(dist > 0.001)) return;
+    // 全局节流：任意 Bot 两次投掷至少间隔 globalGap 秒
+    const gap = nb.globalGap != null ? nb.globalGap : 3.5;
+    if (g.botNadeAt == null || g.time < g.botNadeAt) g.botNadeAt = -99;
+    if (g.time - g.botNadeAt < gap) return;
+    const margin = nb.safetyMargin != null ? nb.safetyMargin : 1.5;
+    const maxRange = nb.maxRange != null ? nb.maxRange : 18;
+    const types = FPS.THROWABLE_ORDER || Object.keys(FPS.THROWABLES);
+    const avail = [];
+    for (let i = 0; i < types.length; i++) {
+      const type = types[i];
+      const def = FPS.THROWABLES[type];
+      if (!def || !(this.nadeStock[type] > 0)) continue;
+      const safeR = (def.blastRadius || 0) + margin;
+      // 不自杀 / 不误伤队友：自身与同队存活 Bot 都在预计爆点安全半径之外
+      if (dist < safeR || dist > maxRange) continue;
+      let safe = true;
+      for (let j = 0; j < g.combatants.length; j++) {
+        const c = g.combatants[j];
+        if (!c.alive || c === this || g.hostile(c, this)) continue;
+        if (Math.hypot(c.pos.x - t.pos.x, c.pos.z - t.pos.z) < safeR) {
+          safe = false;
+          break;
+        }
+      }
+      if (!safe) continue;
+      avail.push(type);
+    }
+    if (!avail.length) {
+      this.nadeCd = U.rand(0.8, 1.6); // 时机不安全，稍后再尝试
+      return;
+    }
+    // 在可用种类中轮换，避免总扔同一种（可用列表已按当次时机与安全半径过滤）
+    const type = avail[(this.nadeSeq || 0) % avail.length];
+    this.nadeSeq = (this.nadeSeq || 0) + 1;
+    if (this.launchNade(type, t, dist)) {
+      this.nadeDanger = { x: t.pos.x, z: t.pos.z, r: (FPS.THROWABLES[type].blastRadius || 0) + margin + 0.5, until: g.time + FPS.THROWABLES[type].fuse + 0.1 };
+      this.nadeStock[type]--;
+      const cd = nb.cooldown || [16, 30];
+      this.nadeCd = U.rand(cd[0], cd[1]);
+      g.botNadeAt = g.time;
+    } else {
+      this.nadeCd = U.rand(0.8, 1.6);
+    }
+  };
+
+  /** 沿抛物线瞄向目标投出投掷物；出手方向前方被挡时放弃，避免反弹回脚下 */
+  Bot.prototype.launchNade = function (type, target, dist) {
+    const g = this.game;
+    const def = FPS.THROWABLES[type];
+    if (!def) return false;
+    const ox = this.pos.x;
+    const oy = this.pos.y + EYE;
+    const oz = this.pos.z;
+    const dx = target.pos.x - ox;
+    const dz = target.pos.z - oz;
+    if (Math.hypot(dx, dz) < 1e-4) return false;
+    const ux = dx / dist;
+    const uz = dz / dist;
+    const h = Math.max(0.2, oy - target.pos.y);
+    const A = (def.gravity * dist * dist) / (2 * def.speed * def.speed);
+    const disc = dist * dist - 4 * A * (A - h);
+    let tanT;
+    if (disc >= 0) tanT = (dist - Math.sqrt(disc)) / (2 * A);
+    else tanT = 1; // 超出直接落点射程时按 45° 抛出，靠反弹靠近
+    tanT = Math.max(0, Math.min(1.2, tanT));
+    // throwNade 会先归一化方向再加 tan(def.up)，这里反解入参 y 使最终仰角正好是 atan(tanT)
+    const k = Math.tan(def.up * DEG);
+    let y0 = 0;
+    const omk2 = 1 - k * k;
+    if (omk2 > 1e-6) {
+      const inner = Math.max(0, 1 + tanT * tanT - k * k);
+      y0 = (tanT - k * Math.sqrt(inner)) / omk2;
+    }
+    // 出手方向前 2.5 m 内若有遮挡则放弃（防止贴墙反弹）
+    const cosT = 1 / Math.sqrt(1 + tanT * tanT);
+    const hit = FPS.Physics.raycast(ox, oy, oz, ux * cosT, Math.sin(Math.atan(tanT)), uz * cosT, 2.5, g.map.colliders);
+    if (hit) return false;
+    FPS.Throwables.throwNade(type, this, ox, oy - 0.15, oz, { x: ux, y: y0, z: uz });
+    return true;
   };
 
   /* ---------- 移动 ---------- */

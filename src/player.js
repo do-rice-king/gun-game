@@ -21,6 +21,7 @@
     this.tuckAllowed = 0; // 是否允许收脚（只有在空中按下蹲键才置位）
     this.crouchHeld = 0; // 上一帧蹲键是否按住
     this.groundY = null; // 贴地时碰撞体下沿（地面）高度
+    this.modelFootY = 0; // 模型脚底（视觉脚底）：贴地时对齐实际站立面 groundY
     FPS.Physics.setHitLift(this.pos, 0); // 受击盒收脚量：初始为 0，每帧在 update 里同步
   }
   Player.prototype = Object.create(FPS.Combatant.prototype);
@@ -39,6 +40,7 @@
       cam.rotation.set(this.pitch * (1 - e) + e * 0.25, this.yaw, e * 0.55);
       this.lookDX = 0;
       this.lookDY = 0;
+      this.modelFootY = this.pos.y;
       FPS.Physics.setHitLift(this.pos, 0); // 阵亡时清掉收脚量，避免复活首帧用旧值判定
       return;
     }
@@ -179,9 +181,13 @@
     this.bobT += dt * (3 + hs * 1.7);
     const bob = Math.sin(this.bobT * 2) * 0.022 * amt;
 
+    // 模型脚底（视觉脚底）对齐实际站立面：贴地时脚底就是支撑面 groundY，
+    // 而不是收脚补偿后的 pos.y（否则落箱顶瞬间模型/镜头会比箱顶低 footLift ≈ 0.45 m）。
+    // 碰撞盒与受击盒仍由 pos / footLift 计算，行为不变。
+    this.modelFootY = this.onGround && this.groundY !== null ? this.groundY : this.pos.y;
     // 镜头：基础视角 + 后坐偏移 + 震动
     const sh = E.shakeOffset();
-    cam.position.set(this.pos.x, this.pos.y + eye + this.dip + bob, this.pos.z);
+    cam.position.set(this.pos.x, this.modelFootY + eye + this.dip + bob, this.pos.z);
     cam.rotation.set(
       this.pitch + w.recoilC.pitch * DEG + sh.pitch,
       this.yaw + w.recoilC.yaw * DEG + sh.yaw,

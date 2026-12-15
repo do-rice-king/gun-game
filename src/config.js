@@ -687,6 +687,15 @@
     /** 队友伤害：false = 手雷不伤队友（伤害 0、击杀不计入投掷者），true = 按 teamDamage 折算 */
     friendlyFire: false,
     teamDamage: 0.5, // friendlyFire = true 时队友承受的伤害比例（击杀仍不计入投掷者）
+    /** Bot 投掷物节奏与安全口径（沿用同一套 Throwables 飞行/爆炸/结算） */
+    bot: {
+      stock: 1, // 每条命每种投掷物携带数量
+      firstDelay: [6, 14], // 出生后首次尝试投掷的冷却范围（秒）
+      cooldown: [20, 36], // 同一 Bot 两次投掷之间的冷却范围（秒）
+      globalGap: 8, // 任意 Bot 两次投掷之间的最小间隔（秒），避免同时乱扔
+      maxRange: 18, // 可尝试的最远投掷距离（米）
+      safetyMargin: 1.5, // 预计爆点与自身/队友安全半径的额外余量（米）
+    },
   };
 
   /** 金币：击杀 / 爆头击杀 / 胜负结算 / 生存波次，start 为新存档初始金币 */

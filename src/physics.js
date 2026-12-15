@@ -274,14 +274,33 @@
     return (t1 >= 0 && t1 <= 1) || (t2 >= 0 && t2 <= 1);
   };
 
-  /** 两点之间是否无遮挡 */
-  P.los = function (ax, ay, az, bx, by, bz, colliders) {
+  /**
+   * 两点之间是否无遮挡。
+   * penMax > 0 时可穿透至多 penMax 层带 pen 标记的木箱（与 G.fireBullet 的穿透规则一致）；
+   * 墙/集装箱等非 pen 盒体仍然遮挡。默认 0 = 原行为（所有实体盒体都遮挡）。
+   */
+  P.los = function (ax, ay, az, bx, by, bz, colliders, penMax) {
     const dx = bx - ax;
     const dy = by - ay;
     const dz = bz - az;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (d < 1e-4) return true;
-    return !P.raycast(ax, ay, az, dx / d, dy / d, dz / d, d, colliders);
+    const ux = dx / d;
+    const uy = dy / d;
+    const uz = dz / d;
+    const maxPen = penMax > 0 ? penMax : 0;
+    let t = 0;
+    for (let seg = 0; seg <= maxPen; seg++) {
+      const h = P.raycast(ax + ux * t, ay + uy * t, az + uz * t, ux, uy, uz, d - t, colliders);
+      if (!h) return true;
+      if (h.box.pen && seg < maxPen) {
+        t += h.t + 0.002;
+        if (t >= d) return true;
+        continue;
+      }
+      return false;
+    }
+    return false;
   };
 
   const HEAD_Y = 1.56;

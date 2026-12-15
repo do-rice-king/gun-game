@@ -54,7 +54,10 @@
   /** 校正读到的数据：剔除不存在的武器、未解锁的武器与槽位不匹配的武器 */
   function sanitize(raw) {
     const d = blank();
-    if (!raw || typeof raw !== 'object') return d;
+    if (!raw || typeof raw !== 'object') {
+      if (DEV_RICH) d.coins = 999999; // 全新存档也要应用 ?rich 调试开关
+      return d;
+    }
     if (Number.isFinite(raw.coins) && raw.coins >= 0) d.coins = Math.floor(raw.coins);
     // P0-17 存档迁移：旧开发版把初始金币写死为 999999，读取时重置为正常经济起点
     if (d.coins >= 999999) d.coins = FPS.ECONOMY.start;
