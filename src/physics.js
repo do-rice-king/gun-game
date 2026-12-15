@@ -308,23 +308,49 @@
   };
 
   /**
+   * 受击盒几何（命中判定与 Bot 瞄准共用的唯一来源）：pos 为脚底，crouch 为下蹲程度 0~1。
+   * - 下沿 base：已登记收脚量的角色随移动碰撞盒下沿一起抬高（收脚抬腿）。
+   * - 下蹲压缩按 (1 - footLift / tuckLift) 折算：收脚抬升本身已经让出了躯干上半段的高度，
+   *   收满脚时不再叠加下蹲压低，否则同一段高度被压缩两次（改动前受击盒顶比碰撞盒顶低 0.37）。
+   * - 头顶 top = 头部球心 + HEAD_R；站立 1.77 与碰撞盒顶 1.80 的 3 cm 差是改动前就有的基准。
+   * 返回共享临时对象（每帧每枪都会调用，不产生垃圾），调用方立即取值，不要长期持有。
+   */
+  const _hb = { base: 0, headY: 0, bodyTop: 0, legTop: 0, top: 0 };
+  P.hitBox = function (pos, crouch) {
+    const lift = hitLifts.get(pos) || 0;
+    const tuckLift = FPS.PLAYER.tuckLift;
+    const k = tuckLift > 0 ? Math.max(0, 1 - lift / tuckLift) : 1;
+    const c = (crouch || 0) * k;
+    _hb.base = pos.y + lift;
+    _hb.headY = pos.y + HEAD_Y - c * 0.34;
+    _hb.bodyTop = pos.y + BODY_TOP - c * 0.4;
+    _hb.legTop = pos.y + LEG_TOP - c * 0.25;
+    _hb.top = _hb.headY + HEAD_R;
+    return _hb;
+  };
+
+  /**
+   * Bot 瞄准点高度：真实受击盒身体盒的 1/1.42 高度处（旧硬编码 1.00 与身体盒顶 1.42 的比例）。
+   * 站立仍是 1.0000（Bot 打 Bot 逐位不变），地面下蹲 0.7183（原 0.72，-1.7 mm），
+   * 收脚时落在真实身体盒内 1.1331（原 0.72，比受击盒中心低 0.21）。
+   */
+  const AIM_FRAC = 1 / BODY_TOP;
+  P.aimY = function (pos, crouch) {
+    const hb = P.hitBox(pos, crouch);
+    return hb.base + (hb.bodyTop - hb.base) * AIM_FRAC;
+  };
+
+  /**
    * 射线与角色命中盒（头部球 + 身体盒），返回 { t, zone } 或 null。pos 为脚底。
-   * crouch 为下蹲程度（0~1）：压低头、身与腿的判定高度，使下蹲时更不易被击中。
-   * 收脚量（footLift，已登记的角色才生效）：受击盒下沿随移动碰撞盒一起抬高，
-   * 头、身、腿的分界仍相对 pos.y（碰撞盒顶不随收脚变化，头顶判定不下移）。
+   * 几何全部取自 P.hitBox：头、身、腿的分界随下蹲与收脚一起变化。
    */
   P.rayHitActor = function (ox, oy, oz, dx, dy, dz, maxT, pos, crouch) {
     let best = maxT;
     let zone = null;
-    const c = crouch || 0;
-    const lift = hitLifts.get(pos) || 0; // 收脚量：受击盒下沿与移动碰撞盒下沿对齐
-    const base = pos.y + lift; // 受击盒下沿（脚底）
-    const headY = HEAD_Y - c * 0.34; // 1.56 → 1.22
-    const bodyTop = BODY_TOP - c * 0.4; // 1.42 → 1.02
-    const legTop = LEG_TOP - c * 0.25; // 0.75 → 0.50
+    const hb = P.hitBox(pos, crouch);
     // 头
     const cx = ox - pos.x;
-    const cy = oy - (pos.y + headY);
+    const cy = oy - hb.headY;
     const cz = oz - pos.z;
     const b = cx * dx + cy * dy + cz * dz;
     const c2 = cx * cx + cy * cy + cz * cz - HEAD_R * HEAD_R;
@@ -345,7 +371,7 @@
       if (a === 0) {
         minV = pos.x - BODY_HALF; maxV = pos.x + BODY_HALF; oV = ox; dV = dx;
       } else if (a === 1) {
-        minV = base; maxV = pos.y + bodyTop; oV = oy; dV = dy;
+        minV = hb.base; maxV = hb.bodyTop; oV = oy; dV = dy;
       } else {
         minV = pos.z - BODY_HALF; maxV = pos.z + BODY_HALF; oV = oz; dV = dz;
       }
@@ -367,7 +393,7 @@
     if (ok && tmin < best) {
       best = tmin;
       const hy = oy + dy * tmin;
-      zone = hy < pos.y + legTop ? 'leg' : 'body';
+      zone = hy < hb.legTop ? 'leg' : 'body';
     }
     return zone ? { t: best, zone: zone } : null;
   };

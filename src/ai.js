@@ -600,10 +600,10 @@
     let aligned = false;
 
     if (chasing) {
-      // 瞄准点 = 目标躯干（跟随下蹲姿态）+ 瞄准误差
+      // 瞄准点 = 目标真实受击盒身体盒上的同一条比例线（站立 1.00 / 下蹲 0.72）
+      // + 瞄准误差；收脚/下蹲时跟着受击盒走，不再用硬编码高度
       const ax = t.pos.x + this.aimErr.x - ox;
-      const chest = t.crouch > 0.4 ? 0.72 : 1.0;
-      const ay = t.pos.y + chest + this.aimErr.y - oy; // 瞄准腹部，避免 AI 频繁爆头
+      const ay = FPS.Physics.aimY(t.pos, t.crouch) + this.aimErr.y - oy; // 瞄腹胸之间，避免 AI 频繁爆头
       const az = t.pos.z + this.aimErr.z - oz;
       wantYaw = Math.atan2(-ax, -az);
       wantPitch = Math.atan2(ay, Math.hypot(ax, az));
