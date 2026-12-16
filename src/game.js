@@ -970,6 +970,12 @@
     step('redPlus', 'red', 1);
     click($('btnStart'), startMatch);
     click($('btnRestart'), startMatch);
+    // P1-71：结算页「换模式」→ 直接进入新建游戏面板
+    click($('btnChangeMode'), () => {
+      toMenu();
+      showPage('newgame');
+      renderMenu();
+    });
     click($('btnMenu'), toMenu);
     // 主菜单三入口：新建游戏 / 仓库 / 设置
     click($('btnNewGame'), () => {
@@ -1265,6 +1271,11 @@
       // B：开 / 关局内选包面板（不暂停、不释放鼠标锁定）
       if (e.code === 'KeyB') {
         if (!e.repeat) toggleLoadout();
+        return;
+      }
+      // P1-62：H 关闭 / 重新呼出本局目标卡（不写入 input.keys，避免影响移动/开火）
+      if (e.code === 'KeyH') {
+        if (!e.repeat) FPS.HUD.toggleObjective(objectiveData(), 8);
         return;
       }
       // 面板打开期间是模态的：数字键 1–5 选方案（不切枪），其余操作不响应，移动与视角照常
@@ -1579,6 +1590,8 @@
     // 出生即解除闪光弹致盲
     c.blind = 0;
     if (c.isPlayer) {
+      // P1-67：重生后收起死亡信息卡
+      FPS.HUD.hideDeathCard();
       // 本次出生重新解锁背包；感染模式准备期结束后重生也不再解锁
       if (!(MODE.infection && G.infectionStarted)) attacked = false;
       G.weapons.reset();
@@ -1601,6 +1614,58 @@
         c.setInfected(true);
       }
     }
+  }
+
+  /** P1-62：开局目标卡内容（模式目标 + 操作提示 + 当前关键状态） */
+  function objectiveData() {
+    const md = FPS.MODES.find((x) => x.id === cfg.mode);
+    const r = MODE.rules || {};
+    const tOpt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
+    const timeTxt = tOpt ? tOpt.label : cfg.timeLimit + ' 秒';
+    const mode = cfg.mode;
+    let goal = '';
+    let state = '';
+    if (mode === 'respawn') {
+      goal = '与队友协作击杀敌人，时间到时分高者获胜；阵亡后按复活时间重生。';
+      state = '复活 ' + cfg.respawnDelay + ' 秒 · 蓝队 ' + cfg.blue + ' 人 vs 红队 ' + cfg.red + ' 人 · 时长 ' + timeTxt;
+    } else if (mode === 'combat') {
+      goal = '限时计分，歼灭任意一方立即获胜；阵亡后不复活。';
+      state = '蓝队 ' + cfg.blue + ' 人 vs 红队 ' + cfg.red + ' 人 · 时长 ' + timeTxt;
+    } else if (mode === 'ffa') {
+      goal = '各自为战：击杀其他所有选手，时间到按击杀数排名。';
+      state = '对手 ' + cfg.bots + ' 名 · 复活 ' + cfg.respawnDelay + ' 秒 · 时长 ' + timeTxt;
+    } else if (mode === 'survival') {
+      goal = '独自迎战一波波敌人：清完波次或撑到时间结束。';
+      state = '首波 ' + r.firstWave + ' 名 · 每波 +' + r.perWave + ' · 同屏上限 ' + r.maxWave;
+    } else if (mode === 'bomb') {
+      goal = '在安放点内按住 E 安放 C4 并守到引爆，或消灭防守方；先胜 ' + r.roundsToWin + ' 回合获胜。';
+      state = '本回合安放点：' + (siteLabel() || '见雷达') + ' · 单回合 ' + r.roundTime + ' 秒 · C4 倒计时 ' + r.bombTime + ' 秒';
+    } else if (mode === 'infection_classic') {
+      goal = '你是人类：坚持到时间结束；被感染体近战命中会转入感染方。';
+      state = '准备 ' + r.prepTime + ' 秒 · 初始感染者 ' + (r.initialInfected || 1) + ' 名 · 感染者复活 ' + r.infectedRespawn + ' 秒';
+    } else if (mode === 'infection') {
+      goal = '准备期按 F 承诺成为首名感染者（近战一击转化、复活更快）；不按则不会被抽中，躲避感染体直到时间结束。';
+      state = '准备 ' + r.prepTime + ' 秒 · 感染者复活 ' + r.infectedRespawn + ' 秒 · 近战范围 ' + r.meleeRange + ' 米';
+    } else if (mode === 'infection_defense') {
+      goal = '与队友守住阵线直到时间结束；每名人类有 ' + r.humanRevives + ' 次倒地机会，全员被感染即失败。';
+      state = '准备 ' + r.prepTime + ' 秒 · 首波 ' + r.firstWave + ' 名 · 每波 +' + r.perWave + ' · 同屏上限 ' + r.maxWave;
+    }
+    const keys = [
+      { k: ['W', 'A', 'S', 'D'], t: '移动' },
+      { k: ['鼠标'], t: '瞄准 / 右键开镜' },
+      { k: ['左键'], t: '开火' },
+      { k: ['R'], t: '换弹' },
+      { k: ['空格'], t: '跳跃 · C / Z 下蹲（空中收脚上箱）' },
+      { k: ['B'], t: '出战背包 · Tab 按住看战绩' },
+      { k: ['Esc'], t: '暂停 / 选项' },
+    ];
+    if (mode === 'bomb') keys.push({ k: ['E'], t: '按住安放 C4（安放点内）' });
+    if (mode === 'infection') keys.push({ k: ['F'], t: '承诺成为首名感染者（准备期）' });
+    if (G.nadeAllowed && G.nade && G.nade.type) {
+      keys.push({ k: ['G', '4'], t: '投掷 ' + FPS.THROWABLES[G.nade.type].name + ' / 切换投掷物' });
+    }
+    keys.push({ k: ['H'], t: '关闭 / 再次呼出本卡' });
+    return { title: md ? md.label : '目标', goal: goal, state: state, keys: keys };
   }
 
   function startMatch() {
@@ -1655,6 +1720,8 @@
     G.headshots = 0;
     G.earned = 0;
     G.deathEndT = 0;
+    // P1-71：本局命中统计（结算命中率用）：shots=开火次数，hits=至少命中一次的射击次数
+    G.matchStats = { shots: 0, hits: 0, pendingHit: false };
     G.weapons.applyBag();
     G.fov = P.fov;
     G.fovPunch = 0;
@@ -1681,6 +1748,8 @@
     E.clear();
     FPS.HUD.reset(cfg);
     FPS.HUD.show(true);
+    // P1-62：开局展示目标卡 8 秒（可按 H 提前关闭 / 再次呼出）
+    FPS.HUD.showObjective(objectiveData(), 8);
     resetLoadout();
     showPage(null);
     $('end').classList.add('hidden');
@@ -2484,7 +2553,8 @@
       const c = G.combatants[i];
       if (c.alive) alive[c.team]++;
     }
-    if (alive[0] === 0) {
+    // 安放后进攻方全灭不结束回合：C4 继续倒计时，由爆炸（进攻方胜）或拆除（防守方胜）结算
+    if (!B.planted && alive[0] === 0) {
       endRound(1, '进攻方全灭');
       return;
     }
@@ -2513,16 +2583,22 @@
   /** 生存模式结算 */
   function endSurvival(success) {
     const cleared = G.wavesCleared;
+    const eco = FPS.ECONOMY;
+    // P1-71：金币拆分明细（P1-36 口径：击杀 + 爆头 + 肃清波次 + 胜负奖励）
+    const breakdown = [
+      { label: '击杀 ×' + G.player.kills, value: G.player.kills * eco.kill },
+      { label: '爆头 ×' + G.headshots, value: G.headshots * eco.headshot },
+      { label: '肃清波次 ×' + cleared, value: cleared * eco.wave },
+      { label: success ? '胜利奖励' : '失败奖励', value: success ? eco.win : eco.lose },
+    ];
+    const coins = breakdown.reduce((s, x) => s + x.value, 0);
     endMatch(success ? 0 : -1, {
       title: MODE.infectionDefense ? (success ? '防守成功' : '防守失败') : success ? '生存成功' : '生存结束',
       cls: success ? 'win' : 'lose',
       scoreHtml: '存活 ' + FPS.U.fmtTime(Math.max(0, cfg.timeLimit - G.timeLeft)) + ' · 肃清 ' + cleared + ' 波',
       list: [G.player],
-      coins:
-        G.player.kills * FPS.ECONOMY.kill +
-        G.headshots * FPS.ECONOMY.headshot +
-        cleared * FPS.ECONOMY.wave +
-        (success ? FPS.ECONOMY.win : FPS.ECONOMY.lose), // P1-36：补回被 opt.coins 覆盖掉的胜负奖励
+      coins: coins,
+      breakdown: breakdown,
     });
   }
 
@@ -2547,15 +2623,33 @@
     resetInput();
     resetLoadout();
     teardownBomb();
-    // 金币结算：击杀 + 爆头加成 + 胜负奖励
+    // 金币结算：击杀 + 爆头加成 + 胜负奖励（P1-71：拆分明细展示到结算页「我的本局」）
     const eco = FPS.ECONOMY;
-    let coins = G.player.kills * eco.kill + G.headshots * eco.headshot;
-    coins += winner === 0 ? eco.win : winner === -1 ? eco.draw : eco.lose;
-    if (opt.coins != null) coins = opt.coins;
+    let breakdown = opt.breakdown;
+    if (!breakdown) {
+      breakdown = [
+        { label: '击杀 ×' + G.player.kills, value: G.player.kills * eco.kill },
+        { label: '爆头 ×' + G.headshots, value: G.headshots * eco.headshot },
+        {
+          label: winner === 0 ? '胜利奖励' : winner === -1 ? '平局奖励' : '失败奖励',
+          value: winner === 0 ? eco.win : winner === -1 ? eco.draw : eco.lose,
+        },
+      ];
+    }
+    let coins = opt.coins != null ? opt.coins : breakdown.reduce((s, x) => s + x.value, 0);
     G.earned = coins;
     FPS.Store.addCoins(coins);
     FPS.Store.recordMatch(G.player.kills, winner === 0);
     updateCoins();
+    const ms = G.matchStats || { shots: 0, hits: 0 };
+    opt.me = {
+      kills: G.player.kills,
+      deaths: G.player.deaths,
+      headshots: G.headshots,
+      shots: ms.shots,
+      hits: ms.hits,
+      breakdown: breakdown,
+    };
     FPS.HUD.showEnd(winner, G.score, opt.list || G.combatants, coins, opt);
     const timeOpt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
     const m = FPS.MODES.find((x) => x.id === cfg.mode);
@@ -2645,6 +2739,8 @@
     const py = oy + dy * bestT;
     const pz = oz + dz * bestT;
     if (victim) {
+      // P1-71：玩家子弹命中任意角色即标记本次开火为命中（多枚霰弹只计一次）
+      if (shooter.isPlayer && G.matchStats) G.matchStats.pendingHit = true;
       const mul = zone === 'head' ? def.headMul : zone === 'leg' ? def.legMul : 1;
       G.damage(victim, shooter, def.damage * mul * keep, zone, px, py, pz, dx, dy, dz);
     } else if (block) {
@@ -2667,7 +2763,7 @@
       FPS.Audio.play(head ? 'headshot' : 'hit', 0.8);
       FPS.HUD.damageNumber(px, py, pz, amount, head);
     }
-    if (victim.isPlayer) victim.onDamaged(amount, attacker.pos.x, attacker.pos.z);
+    if (victim.isPlayer) victim.onDamaged(amount, attacker.pos.x, attacker.pos.z, attacker.name);
     else victim.onDamaged(attacker, amount);
     if (victim.health <= 0) G.kill(victim, attacker, head, weaponName);
   };
@@ -2709,6 +2805,30 @@
     } else {
       if (!victim.isPlayer) FPS.Audio.playAt('death', victim.pos.x, victim.pos.y + 1, victim.pos.z, 0.9);
       FPS.HUD.markFeedStreak(attacker.streak, BC.botFeed);
+    }
+    // P1-67：玩家阵亡时记录击杀者信息（方向 / 剩余血量 / 武器 / 是否爆头），供死亡信息卡展示
+    if (victim.isPlayer) {
+      let angle = 0;
+      let dist = 0;
+      if (!selfKill) {
+        const dx = attacker.pos.x - victim.pos.x;
+        const dz = attacker.pos.z - victim.pos.z;
+        const sy = Math.sin(victim.yaw);
+        const cy = Math.cos(victim.yaw);
+        // 与受击方向同一口径：0 = 正前方，正 = 右侧
+        angle = Math.atan2(dx * cy - dz * sy, -dx * sy - dz * cy);
+        dist = Math.hypot(dx, dz);
+      }
+      FPS.HUD.deathCard({
+        name: attacker.name,
+        weapon: weaponName || (attacker.weapon && attacker.weapon.name) || '',
+        head: !!head,
+        hp: attacker.health,
+        maxHp: P.health,
+        angle: angle,
+        dist: dist,
+        self: selfKill,
+      });
     }
     // 注意：不再以击杀数提前结束对局，统一由时间（或模式专属条件）判定
   };

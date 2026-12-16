@@ -294,6 +294,9 @@
     return S.settings();
   };
 
+  /** 累计战绩副本（对局数 / 胜场 / 总击杀） */
+  S.stats = () => Object.assign({}, load().stats);
+
   /** 记录一局战绩 */
   S.recordMatch = (kills, won) => {
     const d = load();

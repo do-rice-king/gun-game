@@ -18,6 +18,10 @@
   let streakLife = 0;
   let flashLife = 0; // 闪光弹致盲剩余时间
   let flashDur = 0; // 本次致盲总时长
+  let objLife = 0; // P1-62：目标卡剩余显示时间
+  let objOpen = false;
+  let dcLife = 0; // P1-67：死亡信息卡剩余显示时间
+  let dmgSrcLife = 0; // P1-66：受击来源文字剩余时间
   const cache = {};
   const _v = new THREE.Vector3();
 
@@ -32,6 +36,9 @@
       'nadeRow', 'flashOverlay',
       'scoreboard', 'sbMode', 'sbBody', 'sbFootL', 'sbFootR',
       'loadout', 'loadoutBar', 'loadoutHint', 'loadoutTip',
+      'dmgSrc', 'c4Chip', 'reloadRing',
+      'objectiveCard', 'ocTitle', 'ocGoal', 'ocState', 'ocKeys',
+      'deathCard', 'dcTitle', 'dcArrow', 'dcWeapon', 'dcTag', 'dcBar', 'dcHp', 'dcFoot', 'endMe',
     ].forEach((id) => (els[id] = $(id)));
     radarCtx = els.radar.getContext('2d');
 
@@ -111,8 +118,14 @@
 
   H.reset = function (cfg) {
     cache.hp = cache.wkey = cache.score = cache.timer = cache.inv = cache.target = cache.bombOn = cache.gap = cache.vig = cache.inf = null;
+    cache.rp = cache.c4 = null;
     radarAcc = 0;
     H.clearFlash();
+    H.hideObjective();
+    H.hideDeathCard();
+    dmgSrcLife = 0;
+    if (els.dmgSrc) els.dmgSrc.classList.remove('show');
+    if (els.c4Chip) els.c4Chip.classList.add('hidden');
     const opt = FPS.TIME_OPTIONS.find((t) => t.sec === cfg.timeLimit);
     H.timeLabel = opt ? opt.label : Math.round(cfg.timeLimit / 60) + ' 分钟';
     H.buildBags();
@@ -218,7 +231,7 @@
     f.el.className = 'floater' + (head ? ' head' : '');
   };
 
-  H.damageFrom = function (angle, amount) {
+  H.damageFrom = function (angle, amount, source) {
     let d = dirs[0];
     for (let i = 0; i < dirs.length; i++) {
       if (dirs[i].life <= 0) {
@@ -228,7 +241,17 @@
       if (dirs[i].life < d.life) d = dirs[i];
     }
     d.life = 1.3;
+    // P1-66：红弧按伤害分级：<15 擦伤 / 15–34 中创 / ≥35 重创
+    const cls = amount >= 35 ? 'heavy' : amount >= 15 ? 'medium' : 'light';
+    d.el.className = 'dir ' + cls;
     d.el.style.transform = 'rotate(' + angle.toFixed(3) + 'rad)';
+    // P1-66：来源文字（攻击者名 + 伤害档位）
+    if (els.dmgSrc) {
+      dmgSrcLife = 1.6;
+      els.dmgSrc.textContent =
+        '受击' + (cls === 'heavy' ? ' · 重创' : cls === 'light' ? ' · 擦伤' : '') + (source ? ' · 来自 ' + source : '');
+      els.dmgSrc.classList.add('show');
+    }
   };
 
   H.killFeed = function (killer, victim, weaponName, head, killerTeam, victimTeam) {
@@ -308,6 +331,96 @@
     }
     els.respawn.classList.remove('hidden');
     if (els.respawn.textContent !== text) els.respawn.textContent = text;
+  };
+
+  /* ---------- P1-62 开局目标卡 ---------- */
+  /**
+   * data = { title, goal, state, keys: [{ k: ['W','A'], t: '移动' }] }；dur 为自动隐藏秒数（默认 8s）。
+   * 内容全部用 textContent 写入，避免拼接 HTML。
+   */
+  H.showObjective = function (data, dur) {
+    if (!data || !els.objectiveCard) return;
+    els.ocTitle.textContent = data.title || '目标';
+    els.ocGoal.textContent = data.goal || '';
+    if (data.state) {
+      els.ocState.textContent = data.state;
+      els.ocState.classList.remove('hidden');
+    } else {
+      els.ocState.classList.add('hidden');
+    }
+    els.ocKeys.innerHTML = '';
+    (data.keys || []).forEach((row) => {
+      const line = document.createElement('div');
+      (row.k || []).forEach((key) => {
+        const kb = document.createElement('kbd');
+        kb.textContent = key;
+        line.appendChild(kb);
+      });
+      const txt = document.createElement('span');
+      txt.textContent = ' ' + (row.t || '');
+      line.appendChild(txt);
+      els.ocKeys.appendChild(line);
+    });
+    els.objectiveCard.classList.remove('closing');
+    els.objectiveCard.classList.remove('hidden');
+    objLife = dur || 8;
+    objOpen = true;
+  };
+  H.hideObjective = function () {
+    objLife = 0;
+    objOpen = false;
+    if (!els.objectiveCard) return;
+    els.objectiveCard.classList.add('hidden');
+    els.objectiveCard.classList.remove('closing');
+  };
+  /** H 键：打开时关闭，关闭时重新展示并重新计时 */
+  H.toggleObjective = function (data, dur) {
+    if (objOpen) H.hideObjective();
+    else H.showObjective(data, dur);
+  };
+  H.objectiveOpen = function () {
+    return objOpen;
+  };
+
+  /* ---------- P1-67 死亡信息卡 ---------- */
+  /** 角度（弧度，0=正前，正=右）→ 方位文字 */
+  function dirWord(angle) {
+    const d = ((((angle * 180) / Math.PI) % 360) + 540) % 360 - 180;
+    const a = Math.abs(d);
+    if (a <= 30) return '正前方';
+    if (a <= 75) return d > 0 ? '右前方' : '左前方';
+    if (a <= 120) return d > 0 ? '右侧' : '左侧';
+    if (a <= 150) return d > 0 ? '右后方' : '左后方';
+    return '正后方';
+  }
+  /** info = { name, weapon, head, hp, maxHp, angle, dist, self }；传空隐藏 */
+  H.deathCard = function (info) {
+    if (!els.deathCard) return;
+    if (!info) {
+      H.hideDeathCard();
+      return;
+    }
+    els.dcTitle.textContent = info.self ? '你被自己的投掷物击杀' : '你被 ' + info.name + ' 击杀';
+    els.dcWeapon.textContent = info.weapon || '';
+    els.dcTag.classList.toggle('hidden', !info.head);
+    const maxHp = info.maxHp || 100;
+    const hp = Math.max(0, Math.min(maxHp, Math.round(info.hp || 0)));
+    els.dcBar.style.width = Math.max(0, Math.min(100, Math.round((hp / maxHp) * 100))) + '%';
+    els.dcHp.textContent = String(hp);
+    if (info.self) {
+      els.dcArrow.classList.add('hidden');
+      els.dcFoot.textContent = '注意投掷物的爆炸半径';
+    } else {
+      els.dcArrow.classList.remove('hidden');
+      els.dcArrow.style.transform = 'rotate(' + (info.angle || 0).toFixed(3) + 'rad)';
+      els.dcFoot.textContent = '来自' + dirWord(info.angle || 0) + ' · ' + (info.dist || 0).toFixed(1) + ' 米';
+    }
+    els.deathCard.classList.remove('hidden');
+    dcLife = 3.2;
+  };
+  H.hideDeathCard = function () {
+    dcLife = 0;
+    if (els.deathCard) els.deathCard.classList.add('hidden');
   };
 
   /* ---------- 局内选包（B 键） ---------- */
@@ -437,14 +550,25 @@
         els.ammoReserve.textContent = '';
         els.ammoMag.classList.remove('empty');
       } else {
-        els.weaponName.textContent = b.def.name + ' · ' + b.def.cls;
-        els.ammoMag.textContent = reloading ? '换弹中' : b.ammo;
+        // P1-66：换弹时保留弹药数字，由外圈环形进度 + 武器名后缀「换弹中」提示
+        els.weaponName.textContent = b.def.name + ' · ' + b.def.cls + (reloading ? ' · 换弹中' : '');
+        els.ammoMag.textContent = b.ammo;
         els.ammoReserve.textContent = '/ ' + b.reserve;
         els.ammoMag.classList.toggle('empty', !reloading && b.ammo <= Math.ceil(b.def.magSize * 0.2));
       }
       const nodes = els.bags.children;
       for (let i = 0; i < nodes.length; i++) {
         nodes[i].classList.toggle('active', !p.infected && +nodes[i].dataset.slot === b.slot);
+      }
+    }
+    // P1-66：换弹环形进度（围住弹药数字），仅在换弹期间显示
+    const rp = reloading ? Math.min(1, Math.max(0, w.reloadT / (w.reloadDur || 1))) : 0;
+    const rpKey = reloading ? rp.toFixed(3) : 'off';
+    if (rpKey !== cache.rp) {
+      cache.rp = rpKey;
+      if (els.reloadRing) {
+        els.reloadRing.classList.toggle('on', reloading);
+        if (reloading) els.reloadRing.style.setProperty('--rp', String(Math.round(rp * 100)));
       }
     }
 
@@ -488,6 +612,28 @@
     if (cache.bombOn !== bombOn) {
       cache.bombOn = bombOn;
       els.matchTimer.classList.toggle('danger', bombOn);
+    }
+
+    // P1-65：C4 状态常驻条（仅爆破模式）—— 未安放 / 已安放倒计时 / 回合休整
+    let chip = '';
+    if (bombState) {
+      if (bombState.phase !== 'live') {
+        chip = '第 ' + bombState.round + ' 回合结束 · 休整 ' + Math.max(0, Math.ceil(bombState.inter)) + 's';
+      } else if (bombState.planted) {
+        chip = 'C4 已安放 · 爆炸倒计时 ' + Math.max(0, Math.ceil(bombState.bombTimer)) + 's';
+      } else {
+        chip = 'C4 未安放 · 安放点 ' + (bombState.siteName ? bombState.siteName + ' 点' : '见雷达');
+      }
+    }
+    const c4Key = chip + '|' + (bombState ? (bombState.planted ? 'p' : 'n') + bombState.phase : '');
+    if (c4Key !== cache.c4) {
+      cache.c4 = c4Key;
+      if (els.c4Chip) {
+        els.c4Chip.classList.toggle('hidden', !chip);
+        els.c4Chip.classList.toggle('danger', !!(bombState && bombState.planted && bombState.phase === 'live'));
+        els.c4Chip.classList.toggle('inter', !!(bombState && bombState.phase !== 'live'));
+        if (chip) els.c4Chip.textContent = chip;
+      }
     }
 
     // 复活无敌倒计时
@@ -552,6 +698,22 @@
         els.streakBanner.className = '';
         els.streakBanner.innerHTML = '';
       }
+    }
+    // P1-62：目标卡倒计时（最后 0.3s 淡出后自动隐藏）
+    if (objLife > 0) {
+      objLife -= dt;
+      if (objLife <= 0.3) els.objectiveCard.classList.add('closing');
+      if (objLife <= 0) H.hideObjective();
+    }
+    // P1-67：死亡信息卡倒计时
+    if (dcLife > 0) {
+      dcLife -= dt;
+      if (dcLife <= 0) H.hideDeathCard();
+    }
+    // P1-66：受击来源文字倒计时
+    if (dmgSrcLife > 0) {
+      dmgSrcLife -= dt;
+      if (dmgSrcLife <= 0 && els.dmgSrc) els.dmgSrc.classList.remove('show');
     }
     for (let i = feed.length - 1; i >= 0; i--) {
       feed[i].life -= dt;
@@ -644,6 +806,39 @@
       ctx.beginPath();
       ctx.arc(c + x, c + y, 3.6, 0, Math.PI * 2);
       ctx.fill();
+    }
+    // P1-65：爆破模式雷达标出安放点与已安放的 C4（超出雷达半径时钉在边缘）
+    const B = game.mode && game.mode.bomb ? game.bomb : null;
+    if (B) {
+      const mark = (wx, wz, color, fill, label, radius) => {
+        let mx = ((wx - p.pos.x) * cy - (wz - p.pos.z) * sy) * scale;
+        let my = ((wx - p.pos.x) * sy + (wz - p.pos.z) * cy) * scale;
+        const dd = Math.hypot(mx, my);
+        if (dd > R - 9) {
+          mx *= (R - 9) / dd;
+          my *= (R - 9) / dd;
+        }
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(c + mx, c + my, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.font = 'bold ' + (label.length > 1 ? 8 : 11) + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, c + mx, c + my + 0.5);
+      };
+      if (B.site && B.phase === 'live') {
+        mark(B.site.x, B.site.z, 'rgba(255,209,102,.95)', 'rgba(40,32,10,.85)', B.siteName || '包', 9);
+      }
+      if (B.planted && B.plantPos && B.phase === 'live') {
+        ctx.globalAlpha = 0.55 + 0.45 * Math.sin(now * 10);
+        mark(B.plantPos.x, B.plantPos.z, 'rgba(255,70,60,.98)', 'rgba(70,10,10,.9)', 'C4', 10);
+        ctx.globalAlpha = 1;
+      }
     }
     ctx.restore();
 
@@ -794,10 +989,49 @@
       .join('');
     $('endTable').innerHTML =
       '<tr><th>玩家</th><th>阵营</th><th>击杀</th><th>阵亡</th></tr>' + rows;
+    // P1-71：结算页「我的本局」——K/D、爆头、命中率、金币拆解、累计胜率
+    const em = els.endMe || $('endMe');
     const ec = $('endCoins');
-    if (ec) {
-      ec.innerHTML = '本局获得 <b>+' + (coins || 0) + '</b> 金币　总余额 <b>' + FPS.Store.coins() + '</b>';
-      ec.classList.add('show');
+    const me = opt.me;
+    if (me && em) {
+      const kd = me.deaths > 0 ? (me.kills / me.deaths).toFixed(2) : String(me.kills);
+      const acc = me.shots > 0 ? Math.round((me.hits / me.shots) * 100) + '%' : '—';
+      const hsRate = me.kills > 0 ? Math.round((me.headshots / me.kills) * 100) + '%' : '—';
+      const st = FPS.Store.stats ? FPS.Store.stats() : FPS.Store.get().stats || { matches: 0, wins: 0 };
+      const wr = st.matches > 0 ? Math.round((st.wins / st.matches) * 100) : 0;
+      const rows = (me.breakdown || [])
+        .map((x) => '<div class="rowline"><span>' + x.label + '</span><span>+' + x.value + '</span></div>')
+        .join('');
+      em.innerHTML =
+        '<h4>我的本局</h4>' +
+        '<div class="em-grid">' +
+        '<div><span class="k">击杀 / 阵亡</span><span class="v">' + me.kills + ' / ' + me.deaths + '</span></div>' +
+        '<div><span class="k">K/D</span><span class="v">' + kd + '</span></div>' +
+        '<div><span class="k">爆头（爆头率）</span><span class="v">' + me.headshots + ' <small>' + hsRate + '</small></span></div>' +
+        '<div><span class="k">命中率</span><span class="v">' + acc + '</span></div>' +
+        '</div>' +
+        '<div class="em-coins">' +
+        (rows || '<div class="rowline"><span>对局奖励</span><span>+' + (coins || 0) + '</span></div>') +
+        '<div class="total"><span>本局金币</span><b>+' + (coins || 0) + '</b></div>' +
+        '</div>' +
+        '<div class="em-career"><span>累计 ' + st.matches + ' 局 · 胜 ' + st.wins + ' 局 · 累计胜率 ' + wr + '%</span>' +
+        '<span>金币余额 ' + FPS.Store.coins() + '</span></div>';
+      em.classList.remove('hidden');
+      if (ec) {
+        ec.classList.add('hidden');
+        ec.innerHTML = '';
+        ec.classList.remove('show');
+      }
+    } else {
+      if (em) {
+        em.classList.add('hidden');
+        em.innerHTML = '';
+      }
+      if (ec) {
+        ec.classList.remove('hidden');
+        ec.innerHTML = '本局获得 <b>+' + (coins || 0) + '</b> 金币　总余额 <b>' + FPS.Store.coins() + '</b>';
+        ec.classList.add('show');
+      }
     }
   };
 })();

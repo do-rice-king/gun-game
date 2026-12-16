@@ -195,8 +195,8 @@
     );
   };
 
-  /** 受击：震屏、方向指示、音效 */
-  Player.prototype.onDamaged = function (amount, fromX, fromZ) {
+  /** 受击：震屏、方向指示、音效；source 为攻击者名字（P1-66 来源提示） */
+  Player.prototype.onDamaged = function (amount, fromX, fromZ, source) {
     const g = this.game;
     FPS.Effects.shake(0.3 + amount / 90);
     FPS.Audio.play('hurt', 0.9);
@@ -205,7 +205,7 @@
     const sy = Math.sin(this.yaw);
     const cy = Math.cos(this.yaw);
     const ang = Math.atan2(dx * cy - dz * sy, -dx * sy - dz * cy);
-    FPS.HUD.damageFrom(ang, amount);
+    FPS.HUD.damageFrom(ang, amount, source);
     this.pitch += U.rand(-0.012, 0.02);
     this.yaw += U.rand(-0.012, 0.012);
     FPS.HUD.vignette = Math.min(1, FPS.HUD.vignette + 0.35 + amount / 80);

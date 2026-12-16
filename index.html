@@ -97,6 +97,13 @@
       border: 10px solid transparent; border-top-color: rgba(255, 70, 50, .95); opacity: 0;
       filter: drop-shadow(0 0 6px rgba(255, 0, 0, .6));
     }
+    /* P1-66：受击方向按伤害分级（擦伤 / 中创 / 重创） */
+    .dir.light { border-width: 8px; border-top-color: rgba(255, 165, 95, .55); filter: none; }
+    .dir.medium { border-width: 10px; border-top-color: rgba(255, 90, 50, .88); }
+    .dir.heavy {
+      border-width: 14px; border-top-color: rgba(255, 40, 30, 1);
+      filter: drop-shadow(0 0 12px rgba(255, 0, 0, .9));
+    }
 
     #floaters { position: absolute; left: 0; top: 0; }
     .floater {
@@ -262,6 +269,80 @@
     /* 选包面板打开时收起开局提示，避免与方案卡重叠 */
     #loadout:not(.hidden) ~ #loadoutTip { visibility: hidden; }
 
+    /* ---------- v1.7.0 反馈闭环 ---------- */
+    /* P1-65：C4 状态常驻条（计分条下方） */
+    #c4Chip {
+      position: absolute; top: 76px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+      padding: 4px 14px; font-size: 13px; font-weight: 700; letter-spacing: 1px; color: #ffd166;
+      background: rgba(10, 18, 28, .78); border: 1px solid rgba(255, 209, 102, .45); border-radius: 12px;
+    }
+    #c4Chip.danger {
+      color: #ff5a48; border-color: rgba(255, 90, 72, .65); background: rgba(40, 10, 10, .82);
+      animation: c4pulse 1s ease-in-out infinite;
+    }
+    #c4Chip.inter { color: #cfd8e6; border-color: rgba(255, 255, 255, .25); }
+    @keyframes c4pulse { 50% { opacity: .62; } }
+
+    /* P1-62：开局目标卡（H 键关闭 / 再次呼出） */
+    #objectiveCard {
+      position: absolute; left: 20px; top: 198px; width: 304px; padding: 12px 14px;
+      background: rgba(10, 18, 28, .84); border: 1px solid rgba(255, 255, 255, .14);
+      border-left: 4px solid #ffd166; border-radius: 6px; box-shadow: 0 8px 26px rgba(0, 0, 0, .45);
+      transition: opacity .25s;
+    }
+    #objectiveCard.closing { opacity: 0; }
+    #objectiveCard .oc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+    #ocTitle { font-size: 16px; font-weight: 800; letter-spacing: 1px; color: #ffd166; }
+    #objectiveCard .oc-hint { font-size: 11px; opacity: .55; white-space: nowrap; }
+    #ocGoal { font-size: 13px; line-height: 1.6; opacity: .92; }
+    #ocState { margin-top: 6px; font-size: 12px; line-height: 1.55; color: #a9d6ff; }
+    #ocKeys { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .1); font-size: 11px; line-height: 1.95; opacity: .82; }
+    #ocKeys kbd { font-size: 10px; padding: 0 4px; }
+
+    /* P1-67：死亡信息卡（击杀者 / 方向 / 血量 / 武器） */
+    #deathCard {
+      position: absolute; left: 50%; top: 45%; transform: translateX(-50%); width: 300px; padding: 12px 16px;
+      background: rgba(26, 8, 10, .9); border: 1px solid rgba(255, 90, 72, .45); border-left: 4px solid #ff5a48;
+      border-radius: 6px; box-shadow: 0 12px 34px rgba(0, 0, 0, .55);
+    }
+    #deathCard .dc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 15px; font-weight: 800; }
+    #dcArrow {
+      display: inline-block; width: 28px; height: 28px; line-height: 26px; text-align: center; flex: none;
+      font-size: 18px; color: #ffd166; border: 1px solid rgba(255, 209, 102, .45); border-radius: 50%;
+    }
+    #deathCard .dc-main { margin-top: 6px; font-size: 13px; opacity: .92; display: flex; gap: 8px; align-items: center; }
+    .dc-tag { padding: 1px 6px; font-size: 11px; border-radius: 3px; background: rgba(255, 209, 102, .2); color: #ffd166; }
+    #deathCard .dc-hp { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; opacity: .88; }
+    .dc-bar { flex: 1; height: 5px; background: rgba(255, 255, 255, .14); border-radius: 3px; overflow: hidden; }
+    .dc-bar i { display: block; height: 100%; background: #6fb2ff; }
+    #dcHp { min-width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+    #deathCard .dc-foot { margin-top: 7px; font-size: 12px; opacity: .78; }
+
+    /* P1-66：受击来源文字（准星上方） */
+    #dmgSrc {
+      position: absolute; left: 50%; top: 43%; transform: translateX(-50%); white-space: nowrap;
+      font-size: 13px; font-weight: 700; letter-spacing: 1px; color: #ff9d8f;
+      text-shadow: 0 1px 4px #000; opacity: 0; transition: opacity .12s;
+    }
+    #dmgSrc.show { opacity: 1; }
+
+    /* P1-66：换弹环形进度，围住弹药数字 */
+    .ammoLine { display: inline-flex; align-items: center; justify-content: flex-end; }
+    .ammoMagWrap { position: relative; display: inline-block; }
+    #reloadRing {
+      position: absolute; left: -9px; right: -9px; top: -1px; bottom: -1px; border-radius: 50%; pointer-events: none;
+      background: conic-gradient(#ffd166 calc(var(--rp, 0) * 1%), rgba(255, 255, 255, .14) 0);
+      -webkit-mask: radial-gradient(closest-side, transparent 76%, #000 79%);
+      mask: radial-gradient(closest-side, transparent 76%, #000 79%);
+      opacity: 0; transition: opacity .1s;
+    }
+    #reloadRing.on { opacity: 1; }
+
+    /* P1-64：选项面板完整键位表 */
+    .keytable { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin-top: 8px; font-size: 12px; line-height: 1.5; opacity: .85; }
+    .keytable .ks { text-align: right; white-space: nowrap; }
+    .keytable kbd { font-size: 11px; }
+
     /* ---------- 覆盖层 ---------- */
     .overlay {
       position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -329,6 +410,25 @@
     #endScore i { margin: 0 14px; font-style: normal; opacity: .5; }
     #endCoins { margin-bottom: 14px; text-align: center; font-size: 15px; opacity: .9; }
     #endCoins b { color: #ffd166; font-size: 19px; }
+    /* P1-71：结算「我的本局」 */
+    #endMe {
+      margin: 0 0 14px; padding: 12px 14px; background: rgba(255, 255, 255, .05);
+      border: 1px solid rgba(255, 255, 255, .1); border-radius: 6px;
+    }
+    #endMe h4 { margin-bottom: 8px; font-size: 13px; font-weight: 500; letter-spacing: 2px; opacity: .7; }
+    .em-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .em-grid > div { padding: 8px 6px; background: rgba(255, 255, 255, .05); border-radius: 4px; text-align: center; }
+    .em-grid .k { display: block; font-size: 11px; opacity: .6; }
+    .em-grid .v { display: block; margin-top: 2px; font-size: 20px; font-weight: 800; color: #ffd166; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .em-grid .v small { font-size: 11px; font-weight: 400; opacity: .75; }
+    .em-coins { margin-top: 10px; font-size: 13px; line-height: 1.8; }
+    .em-coins .rowline { display: flex; justify-content: space-between; gap: 16px; opacity: .85; }
+    .em-coins .total { display: flex; justify-content: space-between; margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(255, 255, 255, .18); font-weight: 700; }
+    .em-coins .total b { color: #ffd166; }
+    .em-career {
+      display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .1); font-size: 12px; opacity: .8;
+    }
 
     /* ---------- 钱包 / 武器库 ---------- */
     .title-row { justify-content: space-between; align-items: flex-start; }
@@ -527,6 +627,7 @@
       <div class="mid"><div id="matchTarget">对局</div><div id="matchTimer">05:00</div></div>
       <div class="team red"><span class="num" id="scoreRed">0</span><span class="tname" id="nameRed">红队</span></div>
     </div>
+    <div id="c4Chip" class="hidden"></div>
     <canvas id="radar" width="170" height="170"></canvas>
     <div id="killfeed"></div>
     <div id="scope"></div>
@@ -541,6 +642,19 @@
     <div id="streakBanner"></div>
     <div id="respawn" class="hidden"></div>
     <div id="prompt"></div>
+    <div id="dmgSrc"></div>
+    <div id="objectiveCard" class="hidden">
+      <div class="oc-head"><span id="ocTitle">目标</span><span class="oc-hint">按 H 关闭 / 再次呼出</span></div>
+      <div id="ocGoal"></div>
+      <div id="ocState"></div>
+      <div id="ocKeys"></div>
+    </div>
+    <div id="deathCard" class="hidden">
+      <div class="dc-head"><span id="dcTitle">被击杀</span><span id="dcArrow">↑</span></div>
+      <div class="dc-main"><span id="dcWeapon"></span><span id="dcTag" class="dc-tag hidden">爆头</span></div>
+      <div class="dc-hp"><span>击杀者剩余</span><div class="dc-bar"><i id="dcBar"></i></div><b id="dcHp">0</b></div>
+      <div class="dc-foot" id="dcFoot"></div>
+    </div>
     <div id="healthBox">
       <div class="label">生命</div>
       <div id="healthNum">100</div>
@@ -548,7 +662,7 @@
     </div>
     <div id="weaponBox">
       <div id="weaponName">AK-47</div>
-      <div><span id="ammoMag">30</span><span id="ammoReserve">/ 90</span></div>
+      <div class="ammoLine"><span class="ammoMagWrap"><span id="reloadRing"></span><span id="ammoMag">30</span></span><span id="ammoReserve">/ 90</span></div>
       <div id="nadeRow" class="hidden"></div>
       <div id="bags"></div>
     </div>
@@ -578,8 +692,8 @@
 
       <div class="keys">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动　<kbd>空格</kbd> 跳跃　<kbd>C</kbd>/<kbd>Z</kbd> 下蹲　<kbd>鼠标</kbd> 瞄准　<kbd>左键</kbd> 开火　<kbd>右键</kbd> 开镜<br />
-        <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换武器　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>B</kbd> 选择背包<br />
-        <kbd>E</kbd> 按住安放 C4（仅爆破进攻方）　<kbd>F</kbd> 承诺成为首名感染者（感染模式准备期）　<kbd>Tab</kbd> 按住看战绩　<kbd>Esc</kbd> 选项
+        <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换武器　<kbd>Q</kbd> 上一把　<kbd>滚轮</kbd> 轮换　<kbd>R</kbd> 换弹　<kbd>B</kbd> 选择背包　<kbd>G</kbd> 投掷　<kbd>4</kbd> 切换投掷物<br />
+        <kbd>E</kbd> 按住安放 C4（仅爆破进攻方、安放点内）　<kbd>F</kbd> 承诺成为首名感染者（感染模式准备期）　<kbd>H</kbd> 目标卡　<kbd>Tab</kbd> 按住看战绩　<kbd>Esc</kbd> 暂停 / 选项（完整键位见「设置」）
       </div>
     </div>
   </div>
@@ -804,6 +918,27 @@
           <b id="optVolVal">70%</b>
         </div>
       </div>
+      <!-- P1-64：完整键位表（与实际绑定一一对应） -->
+      <div class="section">
+        <h3>完整键位</h3>
+        <div class="keytable">
+          <div class="ks"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键</div><div>移动</div>
+          <div class="ks"><kbd>鼠标</kbd></div><div>视角（点击画面锁定指针）</div>
+          <div class="ks"><kbd>左键</kbd> / <kbd>右键</kbd></div><div>开火 / 开镜（视武器而定）</div>
+          <div class="ks"><kbd>R</kbd></div><div>换弹</div>
+          <div class="ks"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></div><div>切换主武器 / 副武器 / 近战槽位</div>
+          <div class="ks"><kbd>Q</kbd> / <kbd>滚轮</kbd></div><div>上一把武器 / 循环切枪</div>
+          <div class="ks"><kbd>空格</kbd></div><div>跳跃（空中按住 C/Z 收脚可跳上箱顶）</div>
+          <div class="ks"><kbd>C</kbd> / <kbd>Z</kbd></div><div>下蹲</div>
+          <div class="ks"><kbd>G</kbd> / <kbd>4</kbd></div><div>投掷当前投掷物 / 切换投掷物（已解锁多种时）</div>
+          <div class="ks"><kbd>B</kbd></div><div>出战背包面板（面板内 1–5 切换方案，开枪后锁定）</div>
+          <div class="ks"><kbd>E</kbd></div><div>按住安放 C4（仅爆破模式进攻方、安放点内）</div>
+          <div class="ks"><kbd>F</kbd></div><div>承诺成为首名感染者（仅感染模式准备期，一次不可取消）</div>
+          <div class="ks"><kbd>H</kbd></div><div>关闭 / 重新呼出本局目标卡</div>
+          <div class="ks"><kbd>Tab</kbd></div><div>按住查看战绩面板</div>
+          <div class="ks"><kbd>Esc</kbd></div><div>暂停菜单；面板打开时关闭面板</div>
+        </div>
+      </div>
       <button class="secondary" id="optResume">返回战斗</button>
       <button class="secondary" id="optMenu">退出到主菜单</button>
       <button class="secondary" id="optBack">返回主菜单</button>
@@ -818,8 +953,10 @@
       <div id="endMode"></div>
       <div id="endScore"></div>
       <div id="endCoins"></div>
+      <div id="endMe" class="hidden"></div>
       <table id="endTable"></table>
       <button class="primary" id="btnRestart">再来一局</button>
+      <button class="secondary" id="btnChangeMode">换模式</button>
       <button class="secondary" id="btnMenu">返回主菜单</button>
     </div>
   </div>

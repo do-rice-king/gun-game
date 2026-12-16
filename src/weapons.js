@@ -407,11 +407,17 @@
     // 弹道方向：在当前视角（含后坐偏移）基础上叠加扩散；霰弹枪一次发射多枚弹丸
     const cam = g.camera;
     const pellets = d.pellets || 1;
+    if (g.matchStats) g.matchStats.pendingHit = false; // P1-71：命中统计
     for (let i = 0; i < pellets; i++) {
       const spread = Math.tan(this.spreadDeg() * DEG) * Math.sqrt(Math.random());
       const ang = Math.random() * Math.PI * 2;
       _dir.set(Math.cos(ang) * spread, Math.sin(ang) * spread, -1).normalize().applyQuaternion(cam.quaternion);
       g.fireBullet(p, cam.position.x, cam.position.y, cam.position.z, _dir.x, _dir.y, _dir.z, d);
+    }
+    // P1-71：一次开火只要任意一枚弹丸命中角色，就计为一次命中
+    if (g.matchStats) {
+      g.matchStats.shots++;
+      if (g.matchStats.pendingHit) g.matchStats.hits++;
     }
 
     // 后坐力：镜头目标偏移 + 枪模回弹
