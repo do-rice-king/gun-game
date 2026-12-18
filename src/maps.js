@@ -335,6 +335,9 @@
 
     // 码头边沿（阻挡玩家进入水面）
     B.box(D.x0, 0, D.z1 - 1.2, D.x1, 1.4, D.z1, G.pbr(G.concreteSet()), 'wall', null, 4);
+    // 可活动边界收到南侧矮墙内沿：矮墙本体与水面/侧墙仍按 D 构建，画面不变，
+    // 只把 bounds 钳制与寻路/出生范围限制在矮墙内侧，防止跳蹲收脚越过矮墙顶面后掉出港区。
+    const D_PLAY = { x0: D.x0, x1: D.x1, z0: D.z0, z1: D.z1 - 1.2 };
     const edge = new THREE.Mesh(G.boxGeo(D.x1 - D.x0, 0.35, 0.5), new THREE.MeshStandardMaterial({ color: 0xd8b400, roughness: 0.8 }));
     edge.position.set(0, 1.55, D.z1 - 0.6);
     B.group.add(edge);
@@ -448,7 +451,7 @@
       sites: sites,
       radarRects: B.radarRects,
       detail: B.detail,
-      bounds: D,
+      bounds: D_PLAY,
       update: function () {},
     };
   }
@@ -982,7 +985,7 @@
   function buildDust2() {
     const B = new Builder();
     B.crateMat = G.pbr(G.crateSet());
-    const D = { x0: -48, x1: 48, z0: -36, z1: 36 };
+    const D = { x0: -96, x1: 48, z0: -54, z1: 54 };
 
     const sandMat = G.pbr(G.sandSet(), { color: 0xd9c49a });
     const wallMat = G.pbr(G.concreteSet(), { color: 0xc7b18a });
@@ -995,8 +998,8 @@
     sand.position.y = -0.03;
     sand.receiveShadow = true;
     B.group.add(sand);
-    // 地面：整片沙地
-    B.collider(-140, -2, -140, 140, 0, 140, 'floor');
+    // 地面：整片沙地（碰撞体按新边界外包 20 m）
+    B.collider(D.x0 - 20, -2, D.z0 - 20, D.x1 + 20, 0, D.z1 + 20, 'floor');
 
     // 外围墙 + 隐形边界（挡住玩家和 Bot，不挡子弹）
     const WH = 5;
@@ -1009,10 +1012,10 @@
     B.box(D.x0, WH, D.z1 - 1.2, D.x1, WH + 0.3, D.z1, roofMat, null, null, 4);
     B.box(D.x0, WH, D.z0 + 1.2, D.x0 + 1.2, WH + 0.3, D.z1 - 1.2, roofMat, null, null, 4);
     B.box(D.x1 - 1.2, WH, D.z0 + 1.2, D.x1, WH + 0.3, D.z1 - 1.2, roofMat, null, null, 4);
-    B.collider(-56, 0, D.z0 - 6, 56, 30, D.z0, 'bound', { noBullet: true });
-    B.collider(-56, 0, D.z1, 56, 30, D.z1 + 6, 'bound', { noBullet: true });
-    B.collider(-56, 0, D.z0 - 6, D.x0, 30, D.z1 + 6, 'bound', { noBullet: true });
-    B.collider(D.x1, 0, D.z0 - 6, 56, 30, D.z1 + 6, 'bound', { noBullet: true });
+    B.collider(D.x0 - 6, 0, D.z0 - 6, D.x1 + 6, 30, D.z0, 'bound', { noBullet: true });
+    B.collider(D.x0 - 6, 0, D.z1, D.x1 + 6, 30, D.z1 + 6, 'bound', { noBullet: true });
+    B.collider(D.x0 - 6, 0, D.z0 - 6, D.x0, 30, D.z1 + 6, 'bound', { noBullet: true });
+    B.collider(D.x1, 0, D.z0 - 6, D.x1 + 6, 30, D.z1 + 6, 'bound', { noBullet: true });
 
     /* ===== 第 2 步：A 大道 + 中路 主结构（只做分区大墙，不放细节） =====
        规则：所有墙都从地面起（y 0→h）。导航层只认 y 0.2~1.0 的碰撞体，
@@ -1258,7 +1261,18 @@
     B.crate(34, 12, 1.4, 1.3);
     radarDome(36, 0);
 
-    // 出生点：进攻方（蓝）在西侧 x≈-44，防守方（红）在东侧 x≈+44，各 12 个
+    /* --- 第 1 步扩图：西侧蓝方集结区（x -96..-48，仅掩体与出生点西移，不改节奏/巡逻数据） --- */
+    B.crate(-88, 0, 1.8, 1.4);
+    B.crate(-82, -20, 1.6, 1.3);
+    B.crate(-82, 20, 1.6, 1.3);
+    B.crate(-78, -28, 1.4, 1.2);
+    B.crate(-78, 28, 1.4, 1.2);
+    B.crate(-58, -10, 1.4, 1.2);
+    B.crate(-58, 10, 1.4, 1.2);
+    drums([[-86, -14], [-86.7, -14.9]]);
+    drums([[-86, 14], [-86.7, 14.9]]);
+
+    // 出生点：进攻方（蓝）西移到 x≈-72（不贴最西墙），防守方（红）保持东侧 x≈+44，各 12 个
     const spawns = [[], []];
     [-15, -10, -5, 0, 5, 10, 15].forEach((z) => {
       spawns[1].push({ x: 44, z: z, yaw: Math.PI / 2 });
@@ -1267,10 +1281,10 @@
       spawns[1].push({ x: 41.5, z: z, yaw: Math.PI / 2 });
     });
     [-12, -8, -4, 0, 4, 8, 12].forEach((z) => {
-      spawns[0].push({ x: -44, z: z, yaw: -Math.PI / 2 });
+      spawns[0].push({ x: -72, z: z, yaw: -Math.PI / 2 });
     });
     [-6, -2, 2, 6, 11].forEach((z) => {
-      spawns[0].push({ x: -41.5, z: z, yaw: -Math.PI / 2 });
+      spawns[0].push({ x: -69.5, z: z, yaw: -Math.PI / 2 });
     });
 
     // 爆破模式的安放点（双点位）：A 点在北、B 点在南，均为玩家可站立的空地
@@ -1291,9 +1305,9 @@
       { x: 40, z: 0, yaw: Math.PI / 2 },
     ];
 
-    // 大图专用导航参数：格子 0.75 m（0.5 → 0.75，格数 27648 → 12288），
+    // 大图专用导航参数：第 1 步扩到 144×108 后格子提到 1.0 m（格数 144×108=15552），
     // 重寻路节流到 1.2~2.0 s、目标位移超过 3 m 才重算；其余地图不声明 nav，走默认值。
-    const nav = { cell: 0.75, radius: 0.45, repath: [1.2, 2.0], repathDist: 3.0 };
+    const nav = { cell: 1.0, radius: 0.45, repath: [1.2, 2.0], repathDist: 3.0 };
 
     // 地图级巡逻点：覆盖三路与 A/B 两点，Bot 没有目标时在这些点之间游走，
     // 双方 Bot 都会走进 B 洞、交叉口和 A 大道，而不是全挤在出生区附近。
@@ -1457,7 +1471,7 @@
     {
       id: 'dust2',
       name: '沙漠二号',
-      desc: '96×72 m 三路攻防 · A 大道 / 中路 / B 洞 · A/B 双安放点 · 高台与 B 坑',
+      desc: '144×108 m 三路攻防 · 西侧扩建集结区 · A 大道 / 中路 / B 洞 · A/B 双安放点 · 高台与 B 坑',
       build: buildDust2,
       sky: 'day',
       sun: { dir: [-0.48, 0.7, 0.53], color: 0xfff0cc, intensity: 5.0 },

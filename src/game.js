@@ -1294,23 +1294,25 @@
         }
       }
       input.keys[e.code] = true;
+      // 被闪光弹致盲期间禁止切换武器 / 投掷物与投掷（移动在 update 里屏蔽）
+      const flashed = FPS.HUD.isFlashed();
       switch (e.code) {
         case 'Digit1':
         case 'Digit2':
         case 'Digit3':
-          G.weapons.requestSlot(+e.code.slice(5) - 1);
+          if (!flashed) G.weapons.requestSlot(+e.code.slice(5) - 1);
           break;
         case 'KeyR':
           G.weapons.reload();
           break;
         case 'KeyQ':
-          G.weapons.requestPrev();
+          if (!flashed) G.weapons.requestPrev();
           break;
         case 'KeyG':
-          if (!e.repeat) G.throwNade();
+          if (!e.repeat && !flashed) G.throwNade();
           break;
         case 'Digit4':
-          if (!e.repeat) G.cycleNade();
+          if (!e.repeat && !flashed) G.cycleNade();
           break;
         case 'Space':
           input.jump = true; // 锁存，保证快速点按也不会漏跳
@@ -1369,8 +1371,8 @@
     window.addEventListener(
       'wheel',
       (e) => {
-        // 面板打开期间滚轮不切枪
-        if (state === 'playing' && !loadoutOpen) G.weapons.requestCycle(e.deltaY > 0 ? 1 : -1);
+        // 面板打开期间滚轮不切枪；致盲期间也不能切枪
+        if (state === 'playing' && !loadoutOpen && !FPS.HUD.isFlashed()) G.weapons.requestCycle(e.deltaY > 0 ? 1 : -1);
       },
       { passive: true }
     );
@@ -2886,6 +2888,7 @@
    */
   G.flashBang = function (x, y, z, owner, def) {
     G.flashLast = { x: x, y: y, z: z, def: def, owner: owner };
+    const friendlyFlash = !!(FPS.FLASH && FPS.FLASH.friendlyFlash);
     const p = G.player;
     if (!p || !p.alive) return G.flashLast;
     // 水平距离与水平朝向：爆点在地面、相机在 1.6 m 高处，
@@ -2894,27 +2897,34 @@
     const dz = p.pos.z - z;
     const d = Math.hypot(dx, dz);
     if (d > def.blastRadius) return G.flashLast;
-    // 朝向：视线方向与「看向爆点」方向的夹角余弦（水平投影）
-    const cam = G.camera;
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-    let fh = Math.hypot(fwd.x, fwd.z);
-    if (fh < 1e-6) fh = 1;
-    const fx = fwd.x / fh;
-    const fz = fwd.z / fh;
-    const dh = d > 1e-6 ? d : 1;
-    // dx/dz 是「爆点 → 玩家」，看向爆点的方向要取反
-    let facing = (fx * (-dx / dh) + fz * (-dz / dh));
-    if (facing < 0) facing = 0;
-    const near = 1 - d / def.blastRadius;
-    const dur = def.sideBlind + (def.maxBlind - def.sideBlind) * near * facing;
-    if (dur > 0.05) {
-      FPS.HUD.flash(dur);
-      FPS.Audio.play('flash', 1);
+    // 敌我口径：默认只致盲敌对目标与投掷者本人（G.hostile 对同一对象返回 false，需显式判本人）；
+    // FPS.FLASH.friendlyFlash = true 时沿用旧口径，范围内不分敌友全部致盲。
+    const pTarget = friendlyFlash || p === owner || G.hostile(p, owner);
+    let dur = 0;
+    if (pTarget) {
+      // 朝向：视线方向与「看向爆点」方向的夹角余弦（水平投影）
+      const cam = G.camera;
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      let fh = Math.hypot(fwd.x, fwd.z);
+      if (fh < 1e-6) fh = 1;
+      const fx = fwd.x / fh;
+      const fz = fwd.z / fh;
+      const dh = d > 1e-6 ? d : 1;
+      // dx/dz 是「爆点 → 玩家」，看向爆点的方向要取反
+      let facing = (fx * (-dx / dh) + fz * (-dz / dh));
+      if (facing < 0) facing = 0;
+      const near = 1 - d / def.blastRadius;
+      dur = def.sideBlind + (def.maxBlind - def.sideBlind) * near * facing;
+      if (dur > 0.05) {
+        FPS.HUD.flash(dur);
+        FPS.Audio.play('flash', 1);
+      }
     }
     // Bot 致盲：范围内全向生效，时长随距离线性从 botBlindMax 降到 botBlindMin
     for (let i = 0; i < G.bots.length; i++) {
       const c = G.bots[i];
       if (!c.alive) continue;
+      if (!(friendlyFlash || c === owner || G.hostile(c, owner))) continue;
       const bd = Math.hypot(c.pos.x - x, c.pos.z - z);
       if (bd > def.blastRadius) continue;
       const k = 1 - bd / def.blastRadius;
@@ -2956,6 +2966,10 @@
   /** 切换投掷物种类（已解锁的多种之间轮换） */
   G.cycleNade = function () {
     const list = G.nadeUnlocked;
+    if (FPS.HUD.isFlashed()) {
+      FPS.Audio.play('deny', 0.7);
+      return;
+    }
     if (!G.nadeAllowed || list.length < 2) {
       FPS.Audio.play('deny', 0.7);
       return;
@@ -2969,6 +2983,10 @@
   /** 投掷当前投掷物 */
   G.throwNade = function () {
     const p = G.player;
+    if (FPS.HUD.isFlashed()) {
+      FPS.Audio.play('deny', 0.7);
+      return false;
+    }
     if (!G.nadeAllowed || !p || !p.alive || p.infected) {
       FPS.Audio.play('deny', 0.7);
       return false;
@@ -2993,7 +3011,22 @@
     G.timeLeft -= dt;
     const p = G.player;
 
-    p.update(dt, input);
+    // 被闪光弹致盲：致盲计时沿用 HUD 现有 flashLife（HUD.isFlashed），不另设计时。
+    // 期间屏蔽移动键与跳跃；不改写 input.keys（保留按住状态），致盲结束当帧立即恢复。
+    const flashed = FPS.HUD.isFlashed();
+    if (flashed) {
+      const keys = {};
+      for (const k in input.keys) {
+        if (
+          k === 'KeyW' || k === 'KeyA' || k === 'KeyS' || k === 'KeyD' ||
+          k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight'
+        ) continue;
+        keys[k] = input.keys[k];
+      }
+      p.update(dt, Object.assign({}, input, { keys: keys, jump: false }));
+    } else {
+      p.update(dt, input);
+    }
     G.camera.updateMatrixWorld();
     p.weapon = p.infected ? FPS.INFECTED_WEAPON : G.weapons.def;
     if (p.alive) p.spawnProtect = Math.max(0, p.spawnProtect - dt);
@@ -3003,7 +3036,7 @@
       input.firePressed = false;
       input.rmb = false;
     }
-    if (FPS.HUD.isFlashed()) {
+    if (flashed) {
       // 被闪光弹致盲：期间不能开火 / 不能开镜
       input.fire = false;
       input.firePressed = false;

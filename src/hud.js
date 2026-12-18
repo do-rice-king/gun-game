@@ -80,7 +80,7 @@
   }
 
   /* ---------- 闪光弹致盲 ---------- */
-  /** 全屏白闪 dur 秒；期间由 game 层屏蔽开火 / 开镜 */
+  /** 全屏白闪 dur 秒；期间由 game 层屏蔽移动 / 切换武器投掷物 / 投掷 / 开火 / 开镜 */
   H.flash = function (dur) {
     const el = els.flashOverlay;
     if (!el) return;

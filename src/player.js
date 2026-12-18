@@ -64,6 +64,30 @@
     this.footLift = U.damp(this.footLift, wantTuck, P.tuckLerp, dt);
     if (this.footLift < 0.002) this.footLift = 0;
     else if (this.footLift > P.tuckLift - 0.002) this.footLift = P.tuckLift;
+    // 空中放脚保护：脚底正压着障碍顶面时，碰撞盒下沿不能掉到顶面以下，只能停在顶面上方。
+    // 否则本帧 moveActor 先做 X/Z 轴扫描时碰撞盒已与障碍竖直重叠，pushOutAxis 会按最近端面
+    // 把玩家推到障碍另一侧（长墙端面/箱侧，甚至推出地图）。不影响正常落地收脚与行走。
+    if (!this.onGround && this.footLift < prevLift) {
+      const oldBottom = this.pos.y + prevLift;
+      const newBottom = this.pos.y + this.footLift;
+      const liftEps = 1e-4;
+      const r = P.radius;
+      const colliders = g.map.colliders;
+      for (let i = 0; i < colliders.length; i++) {
+        const b = colliders[i];
+        if (
+          this.pos.x + r > b.min.x &&
+          this.pos.x - r < b.max.x &&
+          this.pos.z + r > b.min.z &&
+          this.pos.z - r < b.max.z &&
+          b.max.y <= oldBottom + liftEps &&
+          b.max.y > newBottom
+        ) {
+          const need = b.max.y + liftEps - this.pos.y;
+          if (need > this.footLift) this.footLift = Math.min(P.tuckLift, need);
+        }
+      }
+    }
 
     // 视角
     const zoom = g.fov / P.fov;

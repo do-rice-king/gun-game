@@ -681,6 +681,15 @@
     cloudSprites: 3, // 每团烟云用几团大尺度软云表现
   };
 
+  /**
+   * 闪光弹规则配置（改这里即可切换口径，不需要改逻辑代码）。
+   * friendlyFlash: false = 只致盲敌对目标与投掷者本人，同队队友不受影响（默认）；
+   *                true  = 沿用旧口径，有效半径内不分敌友全部致盲。
+   */
+  FPS.FLASH = {
+    friendlyFlash: false,
+  };
+
   /** 投掷物通用规则 */
   FPS.NADE = {
     maxActive: 8, // 同屏最多存在的手雷数
