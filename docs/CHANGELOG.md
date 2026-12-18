@@ -43,6 +43,7 @@
 - [新增] `shots/model-gallery.html`：免费直链 GLB 的可切换预览页（切换模型/动画、拖拽旋转、滚轮缩放、线框开关），全部由 `src/glb.js` 加载渲染；先补下 6 个模型到 `shots/tmp/models/`（Xbot / Michelle / RobotExpressive / CesiumMan / RiggedFigure / BrainStem），逐个用无头 Chrome 截图核实画面完整。仅作加载器验证与选型对照，不入游戏包（P1-102）
 - [新增] 找到并直接下载 4 个 **CC0 写实特战队/士兵** 候选到 `shots/tmp/models/`：`mint.gg` 的 Special Forces Soldier（19,148 tris / 1.83MB / 静态）、Soldier in Camouflage Uniform、SWAT Police Officer，以及 `grab3d.com` 的 **soldier-rigged**（13.57MB / 278,969 tris / 24 骨 / run+walk 两段动画 / 3 贴图内嵌 / 1.8m）——后者是首个「写实 + 会动 + 我能直下 + 许可干净」四者齐备的资产，已用 `LICENSE.txt` / `manifest.json` 核实 CC0 1.0 与 AI-assisted 披露，并在预览页验证蒙皮与 walk 动画正常（P1-102）
 - [新增] 首次「有参照 + 高精细」3D 生成：用 mint.gg CC0 特战队正面 PNG 作参照图，20 万面 + PBR 生成 `shots/tmp/generated/generated_sf.glb`（27MB / 3 贴图内嵌 / 静态无骨骼 / Z-up 导出）与 `generated_model_20261212_0030_viewer.html` 查看页；观感为四眼夜视仪 + 露嘴面罩 + 战术背心的写实特战兵，质量明显优于此前候选，但体积/面数远超 10 Bot 预算，仅作高精度原型与外观参照（P1-102）
+- [新增] 沙漠二号大地图第 2 步外环（P2-90）：新增西侧纵廊（x -95..-84）、北外环通道（z -53..-45）与南外环通道（z 44..53）；A 大道北墙、B 洞南壁、深南实心块各开 6 m 门洞连接外环，门洞错位切视线；补木箱/油桶掩体与雷达罩地标，均自动进入碰撞体与雷达矩形。
 
 ### 修复
 - [修复] E 键说明统一为「按住安放 C4（仅爆破进攻方、安放点内）」，界面键位表与 README 一致（P1-63）
